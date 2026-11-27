@@ -7,18 +7,18 @@
     "Áo thun"
   ],
   "brands": [
-    "Sony",
-    "Apple",
-    "Samsung",
-    "Logitech",
-    "JBL",
-    "Xiaomi",
-    "Keychron",
-    "Nike",
     "Adidas",
+    "Apple",
+    "Coolmate",
+    "JBL",
+    "Keychron",
+    "Logitech",
+    "Nike",
     "Puma",
+    "Samsung",
+    "Sony",
     "Uniqlo",
-    "Coolmate"
+    "Xiaomi"
   ],
   "locations": [
     "Hà Nội",
@@ -27,23 +27,64 @@
   ],
   "variant_templates": {
     "Tai nghe": {
-      "color": ["Đen", "Trắng", "Bạc", "Xanh"]
+      "color": [
+        "Đen",
+        "Trắng",
+        "Bạc",
+        "Xanh"
+      ]
     },
     "Điện thoại": {
-      "color": ["Đen", "Trắng", "Xanh Titan", "Tím"],
-      "storage": ["128GB", "256GB", "512GB"]
+      "color": [
+        "Đen",
+        "Trắng",
+        "Xanh Titan",
+        "Tím"
+      ],
+      "storage": [
+        "128GB",
+        "256GB",
+        "512GB"
+      ]
     },
     "Bàn phím": {
-      "color": ["Đen", "Trắng", "Xám"],
-      "switch": ["Red Switch", "Brown Switch", "Blue Switch"]
+      "color": [
+        "Đen",
+        "Trắng",
+        "Xám"
+      ],
+      "switch": [
+        "Red Switch",
+        "Brown Switch",
+        "Blue Switch"
+      ]
     },
     "Giày sneaker": {
-      "color": ["Đen", "Trắng", "Xám"],
-      "size": ["39", "40", "41", "42", "43"]
+      "color": [
+        "Đen",
+        "Trắng",
+        "Xám"
+      ],
+      "size": [
+        "39",
+        "40",
+        "41",
+        "42",
+        "43"
+      ]
     },
     "Áo thun": {
-      "color": ["Đen", "Trắng", "Xám", "Xanh Navy"],
-      "size": ["M", "L", "XL"]
+      "color": [
+        "Đen",
+        "Trắng",
+        "Xám",
+        "Xanh Navy"
+      ],
+      "size": [
+        "M",
+        "L",
+        "XL"
+      ]
     }
   },
   "vouchers": [
@@ -98,134 +139,779 @@
   ],
   "sample_products": [
     {
-      "product_id": "SP001",
-      "name": "Tai nghe chống ồn Sony WH-CH720N",
-      "brand": "Sony",
-      "category": "Tai nghe",
-      "price": 2290000,
-      "rating": 4.8,
-      "is_mall": true,
-      "location": "TP.HCM"
-    },
-    {
-      "product_id": "SP002",
-      "name": "Tai nghe Bluetooth Apple AirPods Pro 2 USB-C",
+      "product_id": "TIKI_278628866",
+      "name": "Apple iPhone 17 Pro Max",
       "brand": "Apple",
       "category": "Tai nghe",
-      "price": 5490000,
-      "rating": 4.9,
+      "price": 32500000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "Hà Nội"
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Bạc",
+          "Xanh"
+        ]
+      },
+      "applicable_vouchers": [
+        "GIAM10PT"
+      ]
     },
     {
-      "product_id": "SP003",
-      "name": "Tai nghe chụp tai JBL Tune 520BT",
+      "product_id": "TIKI_278722890",
+      "name": "Tai nghe Bluetooth V5.3 Baseus Bowie E16 True Wireless Earphones - Hàng Chính Hãng",
       "brand": "JBL",
       "category": "Tai nghe",
-      "price": 1090000,
-      "rating": 4.7,
+      "price": 559000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "Đà Nẵng"
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Bạc",
+          "Xanh"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "GIAM10PT",
+        "NEWUSER25K"
+      ]
     },
     {
-      "product_id": "SP004",
-      "name": "Điện thoại Apple iPhone 15 128GB Chính Hãng VN/A",
+      "product_id": "TIKI_23490593",
+      "name": "Bộ bàn phím Logitech K120 + chuột Logitech B100 - Hàng chính hãng",
+      "brand": "Logitech",
+      "category": "Tai nghe",
+      "price": 342000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Bạc",
+          "Xanh"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "GIAM10PT"
+      ]
+    },
+    {
+      "product_id": "TIKI_179993492",
+      "name": "Tai nghe chân cắm 3.5mm âm thanh 6D Baseus H19 - Hàng chính hãng",
+      "brand": "Samsung",
+      "category": "Tai nghe",
+      "price": 189000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Bạc",
+          "Xanh"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_160906816",
+      "name": "Tai nghe có dây Sony MDR-EX155AP - Hàng chính hãng",
+      "brand": "Sony",
+      "category": "Tai nghe",
+      "price": 549000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Bạc",
+          "Xanh"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "GIAM10PT",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_273176468",
+      "name": "Tai nghe Bluetooth truyền âm thanh qua xương Shokz OPENCOMM2/OPENCOMM2 UC - Hàng Chính Hãng",
+      "brand": "Xiaomi",
+      "category": "Tai nghe",
+      "price": 5190000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Bạc",
+          "Xanh"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K"
+      ]
+    },
+    {
+      "product_id": "TIKI_123836523",
+      "name": "Adapter Sạc 1 Cổng USB Type-C 20W Apple",
       "brand": "Apple",
       "category": "Điện thoại",
-      "price": 18990000,
-      "rating": 4.9,
+      "price": 400000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "TP.HCM"
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xanh Titan",
+          "Tím"
+        ],
+        "storage": [
+          "128GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "GIAM10PT",
+        "NEWUSER25K"
+      ]
     },
     {
-      "product_id": "SP005",
-      "name": "Điện thoại Samsung Galaxy A55 5G",
+      "product_id": "TIKI_278890829",
+      "name": "Điện Thoại Samsung Galaxy A17 5G, Camera 50MP & IOS, Kính Cường Lực Gorilla Victus, AI Gemini - Hàng Chính Hãng",
       "brand": "Samsung",
       "category": "Điện thoại",
-      "price": 8990000,
-      "rating": 4.8,
+      "price": 6990000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "Hà Nội"
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xanh Titan",
+          "Tím"
+        ],
+        "storage": [
+          "128GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "applicable_vouchers": [
+        "NEWUSER25K",
+        "TECH200K"
+      ]
     },
     {
-      "product_id": "SP006",
-      "name": "Điện thoại Xiaomi Redmi Note 13 Pro",
+      "product_id": "TIKI_208746209",
+      "name": "Ốp lưng chống sốc dành cho Sony Xperia XA1 Plus hàng chính hãng Rugged Shield cao cấp",
+      "brand": "Sony",
+      "category": "Điện thoại",
+      "price": 60000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xanh Titan",
+          "Tím"
+        ],
+        "storage": [
+          "128GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "applicable_vouchers": [
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_163914808",
+      "name": "Điện thoại bàn Panasonic  KX-TS500MX-hàng chính hãng",
       "brand": "Xiaomi",
       "category": "Điện thoại",
-      "price": 6490000,
-      "rating": 4.7,
+      "price": 320000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "TP.HCM"
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xanh Titan",
+          "Tím"
+        ],
+        "storage": [
+          "128GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "applicable_vouchers": [
+        "GIAM10PT"
+      ]
     },
     {
-      "product_id": "SP007",
-      "name": "Bàn phím cơ không dây Logitech MX Mechanical Mini",
-      "brand": "Logitech",
+      "product_id": "TIKI_278505394",
+      "name": "Điện Thoại Samsung Galaxy A17 LTE (8/128GB), Kính Cường Lực Gorilla Victus, Camera 50MP & IOS, AI Gemini - Hàng Chính Hãng",
+      "brand": "Samsung",
+      "category": "Điện thoại",
+      "price": 6990000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xanh Titan",
+          "Tím"
+        ],
+        "storage": [
+          "128GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "applicable_vouchers": [
+        "TECH200K"
+      ]
+    },
+    {
+      "product_id": "TIKI_279732010",
+      "name": "Điện thoại Samsung Galaxy A07s (4GB/128GB) - Hàng Chính Hãng",
+      "brand": "Samsung",
+      "category": "Điện thoại",
+      "price": 5990000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xanh Titan",
+          "Tím"
+        ],
+        "storage": [
+          "128GB",
+          "256GB",
+          "512GB"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K",
+        "TECH200K"
+      ]
+    },
+    {
+      "product_id": "TIKI_72659473",
+      "name": "Bàn Phím LED LANGTU L1 White - hàng nhập khẩu",
+      "brand": "Apple",
       "category": "Bàn phím",
-      "price": 3190000,
-      "rating": 4.8,
+      "price": 380000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "Hà Nội"
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "switch": [
+          "Red Switch",
+          "Brown Switch",
+          "Blue Switch"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K"
+      ]
     },
     {
-      "product_id": "SP008",
-      "name": "Bàn phím cơ Bluetooth Keychron K2 Pro",
+      "product_id": "TIKI_276024685",
+      "name": "Bàn phím Gấp gọn không dây Bluetooth B23 pin sạc TypeC cho máy tính , điện thoại , máy tính bảng hàng nhập khẩu",
       "brand": "Keychron",
       "category": "Bàn phím",
-      "price": 2350000,
-      "rating": 4.9,
+      "price": 310000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "TP.HCM"
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "switch": [
+          "Red Switch",
+          "Brown Switch",
+          "Blue Switch"
+        ]
+      },
+      "applicable_vouchers": [
+        "GIAM10PT",
+        "NEWUSER25K"
+      ]
     },
     {
-      "product_id": "SP009",
-      "name": "Giày sneaker Nike Air Force 1 '07",
-      "brand": "Nike",
-      "category": "Giày sneaker",
-      "price": 2490000,
-      "rating": 4.8,
+      "product_id": "TIKI_36007224",
+      "name": "Bàn phím có dây Dell KB216 USB - Hàng Chính Hãng",
+      "brand": "Logitech",
+      "category": "Bàn phím",
+      "price": 190000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "Hà Nội"
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "switch": [
+          "Red Switch",
+          "Brown Switch",
+          "Blue Switch"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
     },
     {
-      "product_id": "SP010",
-      "name": "Giày sneaker Adidas Ultraboost Light",
+      "product_id": "TIKI_200029120",
+      "name": "Bàn Phím dùng cho Laptop Samsung R518 NP-R518 - Hàng Nhập Khẩu New Seal",
+      "brand": "Samsung",
+      "category": "Bàn phím",
+      "price": 496800,
+      "rating": 4.5,
+      "is_mall": true,
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "switch": [
+          "Red Switch",
+          "Brown Switch",
+          "Blue Switch"
+        ]
+      },
+      "applicable_vouchers": [
+        "GIAM10PT"
+      ]
+    },
+    {
+      "product_id": "TIKI_200029008",
+      "name": "Bàn Phím dùng cho laptop Sony SVD-11- Hàng Nhập Khẩu New Seal",
+      "brand": "Sony",
+      "category": "Bàn phím",
+      "price": 695520,
+      "rating": 4.7,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "switch": [
+          "Red Switch",
+          "Brown Switch",
+          "Blue Switch"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "GIAM10PT"
+      ]
+    },
+    {
+      "product_id": "TIKI_275208157",
+      "name": "Bàn Phím Giả Cơ T-WOLF T20 USB- Hàng Chính Hãng",
+      "brand": "Xiaomi",
+      "category": "Bàn phím",
+      "price": 150000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "switch": [
+          "Red Switch",
+          "Brown Switch",
+          "Blue Switch"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_109947268",
+      "name": "THẢM TẬP GYM, YOGA ADIDAS 8MM ADYG-10100 (TẶNG TÚI ĐỰNG THẢM)",
       "brand": "Adidas",
       "category": "Giày sneaker",
-      "price": 2890000,
-      "rating": 4.7,
+      "price": 769000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "TP.HCM"
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "size": [
+          "39",
+          "40",
+          "41",
+          "42",
+          "43"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K",
+        "VIP15PT"
+      ]
     },
     {
-      "product_id": "SP011",
-      "name": "Giày sneaker Puma Suede Classic XXI",
+      "product_id": "TIKI_273172388",
+      "name": "Giấy Vàng lau giầy thần thánh Sneaker - Hàng Nhập Khẩu",
+      "brand": "Nike",
+      "category": "Giày sneaker",
+      "price": 35000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "size": [
+          "39",
+          "40",
+          "41",
+          "42",
+          "43"
+        ]
+      },
+      "applicable_vouchers": [
+        "GIAM10PT"
+      ]
+    },
+    {
+      "product_id": "TIKI_161465023",
+      "name": "Giày Nam, Giày Tây Nam Da Bò SUNPOLO SPH428 (Đen, Nâu)",
       "brand": "Puma",
       "category": "Giày sneaker",
-      "price": 1750000,
-      "rating": 4.6,
-      "is_mall": false,
-      "location": "Đà Nẵng"
-    },
-    {
-      "product_id": "SP012",
-      "name": "Áo thun Uniqlo AIRism Cotton Oversized",
-      "brand": "Uniqlo",
-      "category": "Áo thun",
-      "price": 390000,
-      "rating": 4.9,
+      "price": 1150000,
+      "rating": 5.0,
       "is_mall": true,
-      "location": "Hà Nội"
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "size": [
+          "39",
+          "40",
+          "41",
+          "42",
+          "43"
+        ]
+      },
+      "applicable_vouchers": [
+        "GIAM10PT",
+        "VIP15PT"
+      ]
     },
     {
-      "product_id": "SP013",
-      "name": "Áo thun thể thao Coolmate ProMax-S1",
+      "product_id": "TIKI_7995447",
+      "name": "Giày Converse Chuck Taylor All Star Classic Low Top - M5039V",
+      "brand": "Nike",
+      "category": "Giày sneaker",
+      "price": 1450000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "size": [
+          "39",
+          "40",
+          "41",
+          "42",
+          "43"
+        ]
+      },
+      "applicable_vouchers": [
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_127379313",
+      "name": "Giày Sneaker Vải Unisex DINCOX D27 Đơn Giản Hiện Đại White",
+      "brand": "Nike",
+      "category": "Giày sneaker",
+      "price": 470000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "size": [
+          "39",
+          "40",
+          "41",
+          "42",
+          "43"
+        ]
+      },
+      "applicable_vouchers": [
+        "FASHION50K"
+      ]
+    },
+    {
+      "product_id": "TIKI_153573532",
+      "name": "Giày Sục Đạp Gót Mules Vải Sneaker Unisex Tăng Chiều Cao 4cm DINCOX E10 Black",
+      "brand": "Nike",
+      "category": "Giày sneaker",
+      "price": 520000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám"
+        ],
+        "size": [
+          "39",
+          "40",
+          "41",
+          "42",
+          "43"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_278484044",
+      "name": "Áo thun nam thể thao đa năng Hometex",
+      "brand": "Adidas",
+      "category": "Áo thun",
+      "price": 199000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám",
+          "Xanh Navy"
+        ],
+        "size": [
+          "M",
+          "L",
+          "XL"
+        ]
+      },
+      "applicable_vouchers": [
+        "FASHION50K",
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_90483671",
+      "name": "Áo thun nam ngắn tay không cổ cotton thoáng mát FREEMAN TSF313",
       "brand": "Coolmate",
       "category": "Áo thun",
-      "price": 249000,
+      "price": 99000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám",
+          "Xanh Navy"
+        ],
+        "size": [
+          "M",
+          "L",
+          "XL"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_276924195",
+      "name": "Áo phản quang lưới thun 2 bên thoáng mát, bền, đẹp - Mã THUN01",
+      "brand": "Nike",
+      "category": "Áo thun",
+      "price": 63000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Đà Nẵng",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám",
+          "Xanh Navy"
+        ],
+        "size": [
+          "M",
+          "L",
+          "XL"
+        ]
+      },
+      "applicable_vouchers": [
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_278604887",
+      "name": "Áo Thun Graphic Tay Ngắn Nữ Ninomaxx 2503010",
+      "brand": "Puma",
+      "category": "Áo thun",
+      "price": 299000,
       "rating": 4.7,
       "is_mall": true,
-      "location": "TP.HCM"
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám",
+          "Xanh Navy"
+        ],
+        "size": [
+          "M",
+          "L",
+          "XL"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K"
+      ]
+    },
+    {
+      "product_id": "TIKI_274954091",
+      "name": "Áo thun nam cổ tròn Novelty TR727374",
+      "brand": "Uniqlo",
+      "category": "Áo thun",
+      "price": 249000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "Hà Nội",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám",
+          "Xanh Navy"
+        ],
+        "size": [
+          "M",
+          "L",
+          "XL"
+        ]
+      },
+      "applicable_vouchers": [
+        "FASHION50K",
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
+    },
+    {
+      "product_id": "TIKI_193492866",
+      "name": "Áo thun thể thao nam MRM Active Pro thấm hút mồ hôi tốt co dãn thoải mái vận động",
+      "brand": "Uniqlo",
+      "category": "Áo thun",
+      "price": 129000,
+      "rating": 5.0,
+      "is_mall": true,
+      "location": "TP.HCM",
+      "variants": {
+        "color": [
+          "Đen",
+          "Trắng",
+          "Xám",
+          "Xanh Navy"
+        ],
+        "size": [
+          "M",
+          "L",
+          "XL"
+        ]
+      },
+      "applicable_vouchers": [
+        "FREESHIP30K",
+        "NEWUSER25K"
+      ]
     }
   ]
 }

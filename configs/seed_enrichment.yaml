@@ -108,11 +108,28 @@ vouchers:
 # Quy tắc kiểm duyệt dữ liệu gốc (Bước 1 trong seed_data.py)
 data_quality:
   check_thumbnail_http: true
-  thumbnail_timeout_sec: 3
+  thumbnail_timeout_sec: 5
+  thumbnail_check_workers: 24
   min_price: 10000
   min_reviews_per_product: 3
   max_reviews_per_product: 5
   default_stock_range: [15, 200]
+
+# Cấu hình kéo dữ liệu từ Public API Tiki (không hardcode trong seed_data.py)
+tiki_crawler:
+  api_url: "https://tiki.vn/api/v2/products"
+  target_products: 2000
+  per_page: 40
+  max_pages_per_query: 4
+  request_timeout_sec: 12
+  crawl_workers: 6
+  sample_products_per_category: 6
+  category_brand_queries:
+    "Tai nghe": ["Sony", "Apple", "Samsung", "JBL", "Xiaomi", "Logitech"]
+    "Điện thoại": ["Apple", "Samsung", "Xiaomi", "Sony"]
+    "Bàn phím": ["Logitech", "Keychron", "Apple", "Xiaomi"]
+    "Giày sneaker": ["Nike", "Adidas", "Puma"]
+    "Áo thun": ["Uniqlo", "Coolmate", "Nike", "Adidas", "Puma"]
 
 # Mẫu đánh giá dự phòng khi sản phẩm gốc thiếu review (phục vụ Tool 2: get_product_info)
 fallback_reviews:
