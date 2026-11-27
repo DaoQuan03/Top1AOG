@@ -1,0 +1,231 @@
+{
+  "categories": [
+    "Tai nghe",
+    "Điện thoại",
+    "Bàn phím",
+    "Giày sneaker",
+    "Áo thun"
+  ],
+  "brands": [
+    "Sony",
+    "Apple",
+    "Samsung",
+    "Logitech",
+    "JBL",
+    "Xiaomi",
+    "Keychron",
+    "Nike",
+    "Adidas",
+    "Puma",
+    "Uniqlo",
+    "Coolmate"
+  ],
+  "locations": [
+    "Hà Nội",
+    "TP.HCM",
+    "Đà Nẵng"
+  ],
+  "variant_templates": {
+    "Tai nghe": {
+      "color": ["Đen", "Trắng", "Bạc", "Xanh"]
+    },
+    "Điện thoại": {
+      "color": ["Đen", "Trắng", "Xanh Titan", "Tím"],
+      "storage": ["128GB", "256GB", "512GB"]
+    },
+    "Bàn phím": {
+      "color": ["Đen", "Trắng", "Xám"],
+      "switch": ["Red Switch", "Brown Switch", "Blue Switch"]
+    },
+    "Giày sneaker": {
+      "color": ["Đen", "Trắng", "Xám"],
+      "size": ["39", "40", "41", "42", "43"]
+    },
+    "Áo thun": {
+      "color": ["Đen", "Trắng", "Xám", "Xanh Navy"],
+      "size": ["M", "L", "XL"]
+    }
+  },
+  "vouchers": [
+    {
+      "code": "FREESHIP30K",
+      "description": "Miễn phí vận chuyển tối đa 30.000đ cho đơn từ 150.000đ",
+      "discount_type": "freeship",
+      "discount_value": 30000,
+      "min_order_value": 150000,
+      "max_discount": 30000
+    },
+    {
+      "code": "GIAM10PT",
+      "description": "Giảm 10% tối đa 100.000đ cho đơn từ 500.000đ",
+      "discount_type": "percent",
+      "discount_value": 10,
+      "min_order_value": 500000,
+      "max_discount": 100000
+    },
+    {
+      "code": "TECH200K",
+      "description": "Giảm thẳng 200.000đ cho đơn Công nghệ từ 2.000.000đ",
+      "discount_type": "fixed",
+      "discount_value": 200000,
+      "min_order_value": 2000000,
+      "max_discount": 200000
+    },
+    {
+      "code": "FASHION50K",
+      "description": "Giảm thẳng 50.000đ cho đơn Thời trang từ 300.000đ",
+      "discount_type": "fixed",
+      "discount_value": 50000,
+      "min_order_value": 300000,
+      "max_discount": 50000
+    },
+    {
+      "code": "VIP15PT",
+      "description": "Giảm 15% tối đa 250.000đ cho đơn từ 1.500.000đ",
+      "discount_type": "percent",
+      "discount_value": 15,
+      "min_order_value": 1500000,
+      "max_discount": 250000
+    },
+    {
+      "code": "NEWUSER25K",
+      "description": "Giảm 25.000đ cho khách hàng mới đơn từ 100.000đ",
+      "discount_type": "fixed",
+      "discount_value": 25000,
+      "min_order_value": 100000,
+      "max_discount": 25000
+    }
+  ],
+  "sample_products": [
+    {
+      "product_id": "SP001",
+      "name": "Tai nghe chống ồn Sony WH-CH720N",
+      "brand": "Sony",
+      "category": "Tai nghe",
+      "price": 2290000,
+      "rating": 4.8,
+      "is_mall": true,
+      "location": "TP.HCM"
+    },
+    {
+      "product_id": "SP002",
+      "name": "Tai nghe Bluetooth Apple AirPods Pro 2 USB-C",
+      "brand": "Apple",
+      "category": "Tai nghe",
+      "price": 5490000,
+      "rating": 4.9,
+      "is_mall": true,
+      "location": "Hà Nội"
+    },
+    {
+      "product_id": "SP003",
+      "name": "Tai nghe chụp tai JBL Tune 520BT",
+      "brand": "JBL",
+      "category": "Tai nghe",
+      "price": 1090000,
+      "rating": 4.7,
+      "is_mall": true,
+      "location": "Đà Nẵng"
+    },
+    {
+      "product_id": "SP004",
+      "name": "Điện thoại Apple iPhone 15 128GB Chính Hãng VN/A",
+      "brand": "Apple",
+      "category": "Điện thoại",
+      "price": 18990000,
+      "rating": 4.9,
+      "is_mall": true,
+      "location": "TP.HCM"
+    },
+    {
+      "product_id": "SP005",
+      "name": "Điện thoại Samsung Galaxy A55 5G",
+      "brand": "Samsung",
+      "category": "Điện thoại",
+      "price": 8990000,
+      "rating": 4.8,
+      "is_mall": true,
+      "location": "Hà Nội"
+    },
+    {
+      "product_id": "SP006",
+      "name": "Điện thoại Xiaomi Redmi Note 13 Pro",
+      "brand": "Xiaomi",
+      "category": "Điện thoại",
+      "price": 6490000,
+      "rating": 4.7,
+      "is_mall": true,
+      "location": "TP.HCM"
+    },
+    {
+      "product_id": "SP007",
+      "name": "Bàn phím cơ không dây Logitech MX Mechanical Mini",
+      "brand": "Logitech",
+      "category": "Bàn phím",
+      "price": 3190000,
+      "rating": 4.8,
+      "is_mall": true,
+      "location": "Hà Nội"
+    },
+    {
+      "product_id": "SP008",
+      "name": "Bàn phím cơ Bluetooth Keychron K2 Pro",
+      "brand": "Keychron",
+      "category": "Bàn phím",
+      "price": 2350000,
+      "rating": 4.9,
+      "is_mall": true,
+      "location": "TP.HCM"
+    },
+    {
+      "product_id": "SP009",
+      "name": "Giày sneaker Nike Air Force 1 '07",
+      "brand": "Nike",
+      "category": "Giày sneaker",
+      "price": 2490000,
+      "rating": 4.8,
+      "is_mall": true,
+      "location": "Hà Nội"
+    },
+    {
+      "product_id": "SP010",
+      "name": "Giày sneaker Adidas Ultraboost Light",
+      "brand": "Adidas",
+      "category": "Giày sneaker",
+      "price": 2890000,
+      "rating": 4.7,
+      "is_mall": true,
+      "location": "TP.HCM"
+    },
+    {
+      "product_id": "SP011",
+      "name": "Giày sneaker Puma Suede Classic XXI",
+      "brand": "Puma",
+      "category": "Giày sneaker",
+      "price": 1750000,
+      "rating": 4.6,
+      "is_mall": false,
+      "location": "Đà Nẵng"
+    },
+    {
+      "product_id": "SP012",
+      "name": "Áo thun Uniqlo AIRism Cotton Oversized",
+      "brand": "Uniqlo",
+      "category": "Áo thun",
+      "price": 390000,
+      "rating": 4.9,
+      "is_mall": true,
+      "location": "Hà Nội"
+    },
+    {
+      "product_id": "SP013",
+      "name": "Áo thun thể thao Coolmate ProMax-S1",
+      "brand": "Coolmate",
+      "category": "Áo thun",
+      "price": 249000,
+      "rating": 4.7,
+      "is_mall": true,
+      "location": "TP.HCM"
+    }
+  ]
+}

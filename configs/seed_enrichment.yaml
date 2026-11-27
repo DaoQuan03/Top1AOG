@@ -1,0 +1,145 @@
+# ==============================================================================
+# configs/seed_enrichment.yaml
+# [NGƯỜI B] Cấu hình kiểm duyệt dữ liệu thô & sinh dữ liệu giả bổ sung cho seed_data.py
+# ==============================================================================
+
+categories:
+  - "Tai nghe"
+  - "Điện thoại"
+  - "Bàn phím"
+  - "Giày sneaker"
+  - "Áo thun"
+
+target_brands:
+  - "Sony"
+  - "Apple"
+  - "Samsung"
+  - "Logitech"
+  - "JBL"
+  - "Xiaomi"
+  - "Keychron"
+  - "Nike"
+  - "Adidas"
+  - "Puma"
+  - "Uniqlo"
+  - "Coolmate"
+
+# Chuẩn hóa tên hãng từ dữ liệu thô (tránh trùng lặp 'nike' vs 'Nike')
+brand_normalization:
+  sony: "Sony"
+  apple: "Apple"
+  samsung: "Samsung"
+  logitech: "Logitech"
+  jbl: "JBL"
+  xiaomi: "Xiaomi"
+  keychron: "Keychron"
+  nike: "Nike"
+  adidas: "Adidas"
+  puma: "Puma"
+  uniqlo: "Uniqlo"
+  coolmate: "Coolmate"
+
+locations:
+  - "Hà Nội"
+  - "TP.HCM"
+  - "Đà Nẵng"
+
+# Mẫu biến thể chuẩn theo 5 danh mục để validator.py & guardrail.py kiểm tra đồng nhất
+variant_templates:
+  "Tai nghe":
+    color: ["Đen", "Trắng", "Bạc", "Xanh"]
+  "Điện thoại":
+    color: ["Đen", "Trắng", "Xanh Titan", "Tím"]
+    storage: ["128GB", "256GB", "512GB"]
+  "Bàn phím":
+    color: ["Đen", "Trắng", "Xám"]
+    switch: ["Red Switch", "Brown Switch", "Blue Switch"]
+  "Giày sneaker":
+    color: ["Đen", "Trắng", "Xám"]
+    size: ["39", "40", "41", "42", "43"]
+  "Áo thun":
+    color: ["Đen", "Trắng", "Xám", "Xanh Navy"]
+    size: ["M", "L", "XL"]
+
+# 6 mã voucher cố định (khớp 100% schema shared.schemas.VoucherInfo)
+vouchers:
+  - code: "FREESHIP30K"
+    description: "Miễn phí vận chuyển tối đa 30.000đ cho đơn từ 150.000đ"
+    discount_type: "freeship"
+    discount_value: 30000
+    min_order_value: 150000
+    max_discount: 30000
+
+  - code: "GIAM10PT"
+    description: "Giảm 10% tối đa 100.000đ cho đơn từ 500.000đ"
+    discount_type: "percent"
+    discount_value: 10
+    min_order_value: 500000
+    max_discount: 100000
+
+  - code: "TECH200K"
+    description: "Giảm thẳng 200.000đ cho đơn Công nghệ từ 2.000.000đ"
+    discount_type: "fixed"
+    discount_value: 200000
+    min_order_value: 2000000
+    max_discount: 200000
+
+  - code: "FASHION50K"
+    description: "Giảm thẳng 50.000đ cho đơn Thời trang từ 300.000đ"
+    discount_type: "fixed"
+    discount_value: 50000
+    min_order_value: 300000
+    max_discount: 50000
+
+  - code: "VIP15PT"
+    description: "Giảm 15% tối đa 250.000đ cho đơn từ 1.500.000đ"
+    discount_type: "percent"
+    discount_value: 15
+    min_order_value: 1500000
+    max_discount: 250000
+
+  - code: "NEWUSER25K"
+    description: "Giảm 25.000đ cho khách hàng mới đơn từ 100.000đ"
+    discount_type: "fixed"
+    discount_value: 25000
+    min_order_value: 100000
+    max_discount: 25000
+
+# Quy tắc kiểm duyệt dữ liệu gốc (Bước 1 trong seed_data.py)
+data_quality:
+  check_thumbnail_http: true
+  thumbnail_timeout_sec: 3
+  min_price: 10000
+  min_reviews_per_product: 3
+  max_reviews_per_product: 5
+  default_stock_range: [15, 200]
+
+# Mẫu đánh giá dự phòng khi sản phẩm gốc thiếu review (phục vụ Tool 2: get_product_info)
+fallback_reviews:
+  positive:
+    - author: "Nguyễn Minh Khôi"
+      rating: 5.0
+      comment: "Hàng chính hãng nguyên seal, đóng gói rất cẩn thận, giao nhanh trong ngày."
+      sentiment: "positive"
+    - author: "Trần Thu Hà"
+      rating: 4.8
+      comment: "Chất lượng đúng như mô tả, dùng rất ổn trong tầm giá, shop hỗ trợ nhiệt tình."
+      sentiment: "positive"
+    - author: "Lê Hoàng Nam"
+      rating: 4.5
+      comment: "Áp thêm mã giảm giá mua được giá quá hời, sẽ ủng hộ shop tiếp."
+      sentiment: "positive"
+  neutral:
+    - author: "Vũ Đức Anh"
+      rating: 3.5
+      comment: "Sản phẩm tạm ổn so với giá tiền, màu thực tế hơi đậm hơn trên ảnh một chút."
+      sentiment: "neutral"
+  negative:
+    - author: "Phạm Tuấn Kiệt"
+      rating: 2.0
+      comment: "Giao hàng chậm hơn dự kiến 2 ngày, hộp ngoài hơi móp nhẹ ở góc."
+      sentiment: "negative"
+    - author: "Hoàng Yến Nhi"
+      rating: 2.5
+      comment: "Phản hồi tin nhắn hơi lâu, mong shop cải thiện khâu tư vấn chọn size."
+      sentiment: "negative"
