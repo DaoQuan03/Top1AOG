@@ -1,6 +1,6 @@
 # BÀN GIAO ĐẦU VIỆC CHO NGƯỜI A (LLM CORE & AGENT HARNESS)
 
-Tài liệu này tổng hợp toàn bộ hạ tầng, hợp đồng giao tiếp (`shared/`) và dữ liệu mẫu (`catalog_summary.json`) đã chốt xong để **Người A** bắt tay vào làm song song ngay lập tức mà không bị block bởi Người B.
+Tài liệu này tổng hợp toàn bộ hạ tầng, hợp đồng giao tiếp (`shared/`) và kho dữ liệu thật (`store_backend/mock_store.db` + bản đầy đủ `data_pipeline/catalog_summary.json`) đã hoàn tất để **Người A** bắt tay vào làm song song ngay lập tức mà không bị block bởi Người B.
 
 ---
 
@@ -37,11 +37,12 @@ Tài liệu này tổng hợp toàn bộ hạ tầng, hợp đồng giao tiếp 
 * **Endpoint xác nhận PIN riêng (Secure Handoff):**
   * `CONFIRM_PIN_ENDPOINT = "/api/v1/orders/checkout/confirm-pin"` *(Frontend gọi trực tiếp sang `store_backend`, **KHÔNG** đi qua LLM)*.
 
-### 1.4. Dữ liệu danh mục nháp cứng — `configs/seed_enrichment.yaml` & `data_pipeline/catalog_summary.json`
-Đã xuất sẵn bản nháp cứng chuẩn schema `CatalogSummary` tại `data_pipeline/catalog_summary.json` để Người A sinh dữ liệu huấn luyện ngay:
-* **5 danh mục:** `Tai nghe`, `Điện thoại`, `Bàn phím`, `Giày sneaker`, `Áo thun`.
-* **12 hãng mục tiêu:** `Sony`, `Apple`, `Samsung`, `Logitech`, `JBL`, `Xiaomi`, `Keychron`, `Nike`, `Adidas`, `Puma`, `Uniqlo`, `Coolmate`.
-* **3 nơi bán:** `Hà Nội`, `TP.HCM`, `Đà Nẵng`.
+### 1.4. Kho dữ liệu thật & Bản đầy đủ `data_pipeline/catalog_summary.json` *(Đã cập nhật từ Tiki API)*
+Người B đã hoàn tất kéo dữ liệu thật từ Tiki Public API, kiểm duyệt 100% link ảnh sống, nạp vào SQLite (`store_backend/mock_store.db`) và xuất bản đầy đủ `data_pipeline/catalog_summary.json` chuẩn schema `CatalogSummary`:
+* **Kho SQLite thật (`store_backend/mock_store.db`):** **`1.675` sản phẩm hợp lệ** (`0` bản ghi lỗi, `100%` ảnh sống), **`6.727` đánh giá** (3–5 review/SP) và **`6` voucher cố định**.
+* **5 danh mục:** `Tai nghe` (458), `Bàn phím` (336), `Áo thun` (318), `Điện thoại` (307), `Giày sneaker` (256).
+* **12 hãng mục tiêu:** `Sony` (183), `Apple` (234), `Samsung` (144), `Logitech` (254), `JBL` (49), `Xiaomi` (173), `Keychron` (64), `Nike` (192), `Adidas` (141), `Puma` (33), `Uniqlo` (159), `Coolmate` (49).
+* **3 nơi bán:** `Hà Nội` (559), `TP.HCM` (558), `Đà Nẵng` (558).
 * **Mẫu `variant_templates` theo 5 danh mục:**
   * `Tai nghe`: `color`
   * `Điện thoại`: `color`, `storage` (`128GB`, `256GB`, `512GB`)
@@ -49,7 +50,9 @@ Tài liệu này tổng hợp toàn bộ hạ tầng, hợp đồng giao tiếp 
   * `Giày sneaker`: `color`, `size` (`39`–`43`)
   * `Áo thun`: `color`, `size` (`M`, `L`, `XL`)
 * **6 mã voucher cố định:** `FREESHIP30K`, `GIAM10PT`, `TECH200K`, `FASHION50K`, `VIP15PT`, `NEWUSER25K`.
-* **13 `sample_products`** phủ đủ cả 5 ngành và 12 hãng để làm ngữ cảnh cho Teacher LLM.
+* **`30 sample_products` thật từ DB:** Mỗi sản phẩm mẫu đều có **`product_id` thật dạng `TIKI_<id>`**, `name`, `brand`, `category`, `price`, `rating`, `is_mall`, `location`, `variants` và `applicable_vouchers` (ngẫu nhiên hợp lệ theo ngành/giá) — sẵn sàng để Người A nạp thẳng vào `gen_llm_dataset.py` làm ngữ cảnh cho Teacher LLM.
+
+> **Cập nhật cho Người A:** Chỉ cần `git pull origin main` để lấy bản `data_pipeline/catalog_summary.json` đầy đủ (30 SP thật, ID `TIKI_...`) và `store_backend/mock_store.db` mới nhất. Khi sinh dữ liệu hội thoại, lưu ý định dạng `product_id` thật trong hệ thống là **`TIKI_<số>`** (ví dụ `TIKI_274037449`) thay vì `SP001` ở bản nháp trước đó.
 
 ---
 
