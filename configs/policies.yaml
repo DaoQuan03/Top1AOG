@@ -1,0 +1,28 @@
+max_steps: 3
+max_clarifications: 1
+asr:
+  min_avg_logprob: -0.8  # Giá trị ban đầu; phải cân chỉnh bằng bản thu thật của B.
+  max_no_speech_prob: 0.6
+session:
+  history_messages: 8
+  prompt_products: 5
+  pending_ttl_seconds: 300
+risk_levels:
+  search_products: 0
+  get_product_info: 0
+  manage_cart: 1
+  apply_vouchers: 1
+  prepare_checkout: 2
+  manage_orders: 0
+  manage_orders.cancel: 2
+confirmation:
+  "yes": ["đồng ý", "xác nhận", "đúng", "có", "ok", "hủy đơn đi"]
+  "no": ["không", "thôi", "bỏ qua", "không hủy", "dừng lại"]
+http:
+  timeout_seconds: 30
+llm:
+  temperature: 0.0
+  max_tokens: 256
+api:
+  max_audio_bytes: 10000000
+  max_text_chars: 4000

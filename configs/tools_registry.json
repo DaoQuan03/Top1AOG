@@ -1,0 +1,404 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "search_products",
+      "description": "Tool 1: Tìm kiếm, lọc đa điều kiện và sắp xếp sản phẩm.",
+      "parameters": {
+        "description": "Tool 1: Tìm kiếm, lọc đa điều kiện và sắp xếp sản phẩm.",
+        "properties": {
+          "app": {
+            "default": "shopee",
+            "description": "Nền tảng mua sắm mặc định.",
+            "type": "string"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "min_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "max_price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "min_rating": {
+            "anyOf": [
+              {
+                "maximum": 5.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "is_mall": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "sort_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "price_asc",
+                  "price_desc",
+                  "rating_desc",
+                  "bestseller"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limit": {
+            "default": 5,
+            "maximum": 20,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "x-constraints": [
+      "Cần keyword, brand, category hoặc sort_by; min_price <= max_price.",
+      "Chỉ sort_by thì kế thừa bộ lọc phiên."
+    ]
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_product_info",
+      "description": "Tool 2: Xem thông tin chi tiết và tóm tắt đánh giá sản phẩm.",
+      "parameters": {
+        "description": "Tool 2: Xem thông tin chi tiết và tóm tắt đánh giá sản phẩm.",
+        "properties": {
+          "product_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "include_reviews": {
+            "default": true,
+            "type": "boolean"
+          },
+          "review_filter": {
+            "default": "all",
+            "enum": [
+              "all",
+              "positive",
+              "negative"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "x-constraints": [
+      "ID phải có trong danh sách vừa xem hoặc tồn tại trong Store."
+    ]
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "manage_cart",
+      "description": "Tool 3: Thêm, sửa số lượng/biến thể, xóa hoặc xem giỏ hàng.",
+      "parameters": {
+        "description": "Tool 3: Thêm, sửa số lượng/biến thể, xóa hoặc xem giỏ hàng.",
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "update",
+              "remove",
+              "view"
+            ],
+            "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "quantity": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "variants": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "x-constraints": [
+      "add/remove/update cần product_id; update cần quantity hoặc variants.",
+      "Thiếu lựa chọn biến thể phải hỏi lại."
+    ]
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "apply_vouchers",
+      "description": "Tool 4: Tự động áp mã giảm giá tối ưu hoặc nhập mã cụ thể.",
+      "parameters": {
+        "description": "Tool 4: Tự động áp mã giảm giá tối ưu hoặc nhập mã cụ thể.",
+        "properties": {
+          "auto_best": {
+            "default": true,
+            "type": "boolean"
+          },
+          "voucher_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "x-constraints": [
+      "Giỏ phải có hàng; auto_best=false cần voucher_code."
+    ]
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "prepare_checkout",
+      "description": "Tool 5: Chuẩn bị đơn đặt hàng (Guardrail luôn dừng chờ xác nhận/PIN ở bước cuối).",
+      "parameters": {
+        "description": "Tool 5: Chuẩn bị đơn đặt hàng (Guardrail luôn dừng chờ xác nhận/PIN ở bước cuối).",
+        "properties": {
+          "payment_method": {
+            "enum": [
+              "COD",
+              "ShopeePay",
+              "Card"
+            ],
+            "type": "string"
+          },
+          "address_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Nhãn địa chỉ (vd: 'Nhà riêng', 'Công ty'); rỗng sẽ dùng địa chỉ mặc định."
+          },
+          "shipping_method": {
+            "default": "Nhanh",
+            "enum": [
+              "Hỏa tốc",
+              "Nhanh",
+              "Tiết kiệm"
+            ],
+            "type": "string"
+          },
+          "item_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Danh sách product_id muốn thanh toán; rỗng sẽ lấy toàn bộ giỏ hàng."
+          }
+        },
+        "required": [
+          "payment_method"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "x-constraints": [
+      "Chỉ chuẩn bị đơn rồi bàn giao nhập PIN, không tự xác nhận."
+    ]
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "manage_orders",
+      "description": "Tool 6: Xem danh sách, kiểm tra trạng thái hoặc hủy đơn hàng.",
+      "parameters": {
+        "description": "Tool 6: Xem danh sách, kiểm tra trạng thái hoặc hủy đơn hàng.",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "status",
+              "cancel"
+            ],
+            "type": "string"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "cancel_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object",
+        "additionalProperties": false
+      }
+    },
+    "x-constraints": [
+      "status/cancel cần order_id; cancel cần lý do và xác nhận của người dùng."
+    ]
+  }
+]

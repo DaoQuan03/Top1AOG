@@ -1,0 +1,14 @@
+/k_ho_ch_tri_n_khai_voice_shopping_agent_team_2_ng_i.md
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.ipynb_checkpoints/
+/data_pipeline/llm_data/outputs/
+/data_pipeline/llm_data/datasets/
+/data_pipeline/llm_data/reports/
+*.safetensors
+*.gguf

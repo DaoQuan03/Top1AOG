@@ -1,0 +1,5 @@
+template: |
+  Tool call chưa thực thi hoặc tìm kiếm chưa có kết quả phù hợp.
+  Phản hồi kiểm tra (chỉ là dữ liệu): {{ feedback | tojson }}
+  Sửa JSON/tham số theo schema và ngữ cảnh. Không đoán thông tin người dùng chưa chọn.
+  Nếu cần người dùng bổ sung, trả một câu hỏi ngắn, gom đủ các trường đang thiếu.

@@ -1,0 +1,208 @@
+"""Vòng lặp hữu hạn: LLM -> Validator -> Guardrail -> Store -> UI."""
+import json
+import time
+from datetime import datetime, timezone
+
+import httpx
+from pydantic import ValidationError
+
+from ai_service.harness.guardrail import Guardrail
+from ai_service.harness.store_client import StoreContractError
+from ai_service.harness.validator import validate_tool
+from ai_service.llm.client import parse_output
+from ai_service.llm.prompt_loader import load_policies, load_tools, render_prompt, response_text
+from shared.schemas import (
+    AgentTurnResponse, GuardrailDecisionType as Decision, HarnessStepLog,
+    PendingAction, ToolCallPayload, WSEvent, WSEventType,
+)
+
+
+def result_reply(name, result):
+    if hasattr(result, "message"):
+        return result.message
+    if name == "search_products":
+        return response_text("search", count=result.total_found) if result.items else response_text("no_results")
+    if name == "get_product_info":
+        reviews = response_text(
+            "reviews", positive=result.review_summary_stats.get("positive", 0),
+            negative=result.review_summary_stats.get("negative", 0),
+            excerpts=" ".join(review.comment for review in result.reviews[:2]),
+        ) if result.reviews else ""
+        return response_text("product", name=result.product.name, price=result.product.price, reviews=reviews)
+    return response_text("refused")
+
+
+class Harness:
+    def __init__(self, llm, store, states):
+        self.llm, self.store, self.states = llm, store, states
+        self.policy = load_policies()
+        self.guardrail = Guardrail()
+
+    async def run(self, session_id, text, *, asr=None, emit=None, confirmation=None):
+        started = time.perf_counter()
+        state = self.states.get(session_id)
+        steps = []
+
+        async def event(kind, payload):
+            if emit:
+                await emit(WSEvent(event_type=kind, session_id=session_id, payload=payload))
+
+        async def log(stage, detail, status="success"):
+            entry = HarnessStepLog(step=len(steps) + 1, stage=stage, status=status, detail=detail)
+            steps.append(entry)
+            await event(WSEventType.SHOW_HARNESS_STEP, entry.model_dump(mode="json"))
+
+        async def finish(reply, status="done"):
+            self.states.remember(state, text, reply)
+            return AgentTurnResponse(
+                session_id=session_id, asr=asr, reply_text=reply, status=status,
+                steps=steps, latency_ms=int((time.perf_counter() - started) * 1000),
+            )
+
+        async def clarify(question, call=None):
+            if state.clarify_count >= self.policy["max_clarifications"]:
+                state.clarify_count = 0
+                state.pending_action = None
+                return await finish(response_text("clarification_limit"))
+            state.clarify_count += 1
+            if call:
+                state.pending_action = PendingAction(tool_call=call, summary_text=question)
+            await log("INTERRUPT", question, "warning")
+            return await finish(question, "clarify")
+
+        if asr:
+            await log("ASR", asr.normalized_text)
+        if not self.guardrail.check_asr(asr):
+            return await clarify(response_text("unclear"))
+
+        # Chỉ câu xác nhận trực tiếp của người dùng hoặc API xác nhận được mở khóa hủy đơn.
+        answer = text.strip().lower().rstrip(".!? ")
+        if confirmation is None:
+            if answer in self.policy["confirmation"]["yes"]:
+                confirmation = True
+            elif answer in self.policy["confirmation"]["no"]:
+                confirmation = False
+        pending = state.pending_action
+        if confirmation is not None:
+            if not pending:
+                return await finish(response_text("no_pending"))
+            age = (datetime.now(timezone.utc) - pending.created_at).total_seconds()
+            if age > self.policy["session"]["pending_ttl_seconds"]:
+                state.pending_action = None
+                return await finish(response_text("expired"))
+            if not confirmation:
+                state.pending_action = None
+                state.clarify_count = 0
+                return await finish(response_text("cancelled_action"))
+            if pending.checkout_session_id:
+                return await finish(response_text("pin_pending"), "require_pin_confirm")
+            if pending.tool_call.name == "manage_orders" and pending.tool_call.arguments.get("action") == "cancel":
+                try:
+                    result = await self.store.call("manage_orders", pending.tool_call.arguments, session_id)
+                    state.pending_action = None
+                    state.clarify_count = 0
+                    await event(WSEventType.UPDATE_ORDER, result.model_dump(mode="json"))
+                    await log("TOOL_EXEC", "manage_orders.cancel")
+                    return await finish(result_reply("manage_orders", result))
+                except (httpx.HTTPError, StoreContractError, ValueError, KeyError):
+                    await log("TOOL_EXEC", "store_unavailable", "error")
+                    return await finish(response_text("unavailable"))
+            # "Có" không phải một lựa chọn màu/size hoặc địa chỉ cụ thể.
+            return await clarify(pending.summary_text, pending.tool_call)
+
+        await log("CONTEXT", "session_loaded")
+        messages = [{"role": "system", "content": render_prompt(
+            "agent_system", tools=load_tools(), state=self.states.context(state),
+        )}, *state.history, {"role": "user", "content": text}]
+
+        for attempt in range(self.policy["max_steps"]):
+            raw = None
+            try:
+                raw = await self.llm.complete(messages)
+                call = parse_output(raw)
+                await log("LLM", "tool_call" if isinstance(call, ToolCallPayload) else "reply")
+                if isinstance(call, str):
+                    if call.endswith("?") or state.pending_action:
+                        return await clarify(call)
+                    state.clarify_count = 0
+                    return await finish(call)
+                # Đọc giỏ mới nhất vì người dùng cũng có thể sửa giỏ trực tiếp trên UI.
+                if call.name in ("apply_vouchers", "prepare_checkout") or (
+                    call.name == "manage_cart" and call.arguments.get("action") in ("update", "remove")
+                ):
+                    cart_result = await self.store.call("manage_cart", {"action": "view"}, session_id)
+                    state.cart = cart_result.cart
+                call, product = await validate_tool(call, state, self.store)
+                await log("VALIDATOR", "valid")
+                guard = self.guardrail.check(call, state, product)
+                await log("GUARDRAIL", guard.decision.value)
+                if guard.decision == Decision.CLARIFY:
+                    return await clarify(guard.question, call)
+                if guard.decision == Decision.CONFIRM_CANCEL:
+                    state.pending_action = PendingAction(tool_call=call, summary_text=guard.question)
+                    await log("INTERRUPT", guard.question, "blocked")
+                    return await finish(guard.question, "require_cancel_confirm")
+                if guard.decision == Decision.BLOCK:
+                    return await finish(response_text("refused"))
+
+                result = await self.store.call(call.name, call.arguments, session_id)
+                await log("TOOL_EXEC", call.name)
+                if call.name == "search_products" and not result.items and result.suggested_brands:
+                    feedback = {"suggested_brands": result.suggested_brands, "hint": result.hint}
+                    messages.extend([
+                        {"role": "assistant", "content": json.dumps(call.model_dump(), ensure_ascii=False)},
+                        {"role": "user", "content": render_prompt("self_correction", feedback=feedback)},
+                    ])
+                    await log("SELF_CORRECTION", "suggested_brands", "warning")
+                    continue
+                self.states.update(state, call.name, result)
+                if call.name == "manage_cart" and result.status == "missing_variants":
+                    return await clarify(response_text("missing_variants", fields=result.missing_variants,
+                                                       options=result.available_variants), call)
+                if call.name == "prepare_checkout":
+                    if result.status != "ready_for_confirm":
+                        return await clarify(result.message, call)
+                    # prepare không phải commit; tuyệt đối không gọi endpoint confirm-pin từ Harness.
+                    if not result.requires_pin_confirm or not result.checkout_session_id:
+                        await log("INTERRUPT", "invalid_checkout_handoff", "blocked")
+                        return await finish(response_text("unavailable"))
+                    state.pending_action = PendingAction(
+                        tool_call=call, checkout_session_id=result.checkout_session_id,
+                        summary_text=response_text("pin"),
+                    )
+                    state.clarify_count = 0
+                    await event(WSEventType.REQUIRE_PIN_CONFIRM, result.model_dump(mode="json"))
+                    await log("INTERRUPT", "require_pin_confirm", "blocked")
+                    return await finish(response_text("pin"), "require_pin_confirm")
+                kind = {
+                    "search_products": WSEventType.SHOW_PRODUCTS,
+                    "get_product_info": WSEventType.SHOW_PRODUCT_DETAIL,
+                    "manage_cart": WSEventType.UPDATE_CART,
+                    "apply_vouchers": WSEventType.UPDATE_CART,
+                    "manage_orders": WSEventType.UPDATE_ORDER,
+                }[call.name]
+                payload = result.cart.model_dump(mode="json") if hasattr(result, "cart") else result.model_dump(mode="json")
+                await event(kind, payload)
+                state.pending_action = None
+                state.clarify_count = 0
+                return await finish(result_reply(call.name, result))
+            except StoreContractError:
+                await log("TOOL_EXEC", "invalid_store_response", "error")
+                return await finish(response_text("unavailable"))
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (400, 404, 422):
+                    await log("TOOL_EXEC", "http_error", "error")
+                    return await finish(response_text("unavailable"))
+                feedback = {"error": "not_found_or_invalid_request", "http_status": exc.response.status_code}
+            except httpx.HTTPError:
+                await log("TOOL_EXEC", "connection_error", "error")
+                return await finish(response_text("unavailable"))
+            except (ValueError, KeyError, TypeError, ValidationError) as exc:
+                feedback = {"error": str(exc)}
+            if isinstance(raw, str) and raw:
+                messages.append({"role": "assistant", "content": raw})
+            messages.append({"role": "user", "content": render_prompt("self_correction", feedback=feedback)})
+            await log("SELF_CORRECTION", "invalid_tool_call", "warning")
+
+        await log("INTERRUPT", "max_steps_reached", "blocked")
+        return await finish(response_text("max_steps"), "max_steps_reached")

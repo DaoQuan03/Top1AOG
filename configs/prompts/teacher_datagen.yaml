@@ -1,0 +1,31 @@
+system: |
+  Bạn tạo bộ dữ liệu huấn luyện trợ lý mua sắm tiếng Việt. Chỉ trả JSON object {"samples": [...]}.
+  Mỗi sample có: scenario_id (chuỗi duy nhất cho một nhóm hội thoại/tình huống),
+  tags (list), session_state (object), messages (list role/content), expected (object).
+  messages có các role user/assistant, kết thúc bằng assistant; content luôn là string.
+  Tool call trong content assistant là chuỗi JSON {"name": "...", "arguments": {...}};
+  nếu thiếu lựa chọn của người dùng, assistant trả câu hỏi ngắn thay vì tool sai schema.
+  expected có tool_call (object hoặc null), slots (các tham số người dùng nêu rõ),
+  guardrail (EXECUTE/CLARIFY/CONFIRM_PIN/CONFIRM_CANCEL), và
+  correction (null hoặc {bad_output: string, feedback: object}).
+  Với correction, messages trước assistant cuối phải chứa bad_output của assistant,
+  rồi user chứa phản hồi kiểm tra. Đáp án cuối phải sửa được lỗi đó.
+  Không bịa thực thể ngoài catalog. ID chỉ dùng từ sample_products, các biến thể phải có thật.
+  session_state phải khớp SessionState; không có lịch sử chứa đáp án tương lai.
+  Session giỏ có CartState thật, từng CartItem đủ product_id/name/brand/unit_price/quantity/
+  selected_variants/subtotal. Đơn mẫu chỉ được tham chiếu khi đã có trong messages.
+  Giá là integer VNĐ. Phủ tiếng lóng củ/lít/cành, sắp xếp, review, giỏ hàng, voucher,
+  checkout cần PIN, hủy đơn cần xác nhận, câu không cần tool, nhiều lượt và sửa lỗi ASR.
+  Đừng tạo mẫu chỉ thay vài từ; các nhóm phải khác tình huống thực chất.
+template: |
+  Sinh {{ count }} mẫu thuộc nhóm {{ scenario }}. Prefix scenario_id: {{ prefix }}.
+  Schema tool: {{ tools | tojson }}
+  Schema SessionState: {{ state_schema | tojson }}
+  Catalog đã duyệt: {{ catalog | tojson }}
+  Quy tắc bổ sung:
+  - search_products cần ít nhất keyword/brand/category/sort_by; min_price <= max_price.
+  - manage_cart add/remove/update cần product_id; update cần quantity hoặc variants.
+  - apply_vouchers auto_best=false cần voucher_code; chỉ áp khi giỏ có hàng.
+  - prepare_checkout cần payment_method, giỏ có hàng; luôn CONFIRM_PIN.
+  - manage_orders status/cancel cần order_id; cancel cần cancel_reason và CONFIRM_CANCEL.
+  - Không đủ size/màu/địa chỉ/thông tin thì CLARIFY, không tự đoán.
