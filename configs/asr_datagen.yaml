@@ -1,0 +1,46 @@
+# ==============================================================================
+# configs/asr_datagen.yaml
+# [NGƯỜI B] Cấu hình sinh bộ 200 câu lệnh đánh giá ASR (Edge-TTS + Trộn nhiễu)
+# ==============================================================================
+
+paths:
+  catalog_summary: "data_pipeline/catalog_summary.json"
+  raw_commands_jsonl: "data_pipeline/asr_data/raw_commands.jsonl"
+  output_audio_dir: "data/asr_eval"
+  manifest_path: "data_pipeline/asr_data/asr_eval_manifest.jsonl"
+  noise_dir: "data_pipeline/asr_data/noise_samples"
+
+# Chia cứng quota đúng 200 câu theo 6 nhóm
+quotas:
+  search_products: 60
+  manage_cart: 40
+  get_product_info: 25
+  apply_vouchers: 20
+  checkout_and_orders: 30
+  edge_cases: 25
+
+# Ràng buộc kiểm duyệt chất lượng tự động trước khi chạy TTS
+constraints:
+  min_slang_price_ratio: 0.40      # Tối thiểu 40% (>= 80 câu) có tiếng lóng giá tiền
+  min_code_switch_ratio: 0.50      # Tối thiểu 50% (>= 100 câu) có từ tiếng Anh xen kẽ
+  min_missing_info_count: 35       # Tối thiểu 35 câu thiếu thông tin (có tag 'missing_info')
+  max_jaccard_similarity: 0.85     # Chống lặp cấu trúc câu
+
+# Cấu hình xoay vòng giọng Edge-TTS
+tts:
+  voices:
+    - "vi-VN-HoaiMyNeural"         # Nữ (50%)
+    - "vi-VN-NamMinhNeural"        # Nam (50%)
+  rates: ["-10%", "+0%", "+10%", "+20%"]
+  pitches: ["-5Hz", "+0Hz", "+5Hz"]
+  sample_rate: 16000               # Chuẩn 16kHz mono PCM_16 cho Silero VAD & PhoWhisper
+  concurrency: 1                   # Chạy tuần tự tránh bị Microsoft Edge-TTS rate-limit
+  max_retries: 6                   # Retry tự động với backoff khi gặp rate-limit
+
+# Trộn nhiễu cho 30% số file (60/200 file)
+noise_augmentation:
+  enabled: true
+  light_noise_count: 40            # 40 file nhiễu nhẹ (đo rớt WER)
+  light_snr_db: [15, 20]
+  heavy_noise_count: 20            # 20 file nhiễu nặng (test ngưỡng avg_logprob)
+  heavy_snr_db: [0, 5]
