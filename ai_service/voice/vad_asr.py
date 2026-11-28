@@ -172,7 +172,10 @@ class VoiceASRService:
             samples,
             language=self.language,
             beam_size=self.beam_size,
-            temperature=0.0,
+            temperature=(0.0, 0.2),
+            compression_ratio_threshold=2.2,
+            repetition_penalty=1.1,
+            no_repeat_ngram_size=3,
             vad_filter=True,
             vad_parameters={
                 "threshold": self.vad_threshold,
