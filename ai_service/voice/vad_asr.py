@@ -124,8 +124,20 @@ def decode_audio_bytes_to_16k_float(audio_bytes: bytes, sample_rate: int = 16000
                 pass
 
 
+def _detect_auto_device_and_model() -> Tuple[str, str, str]:
+    """Tự chọn GPU CUDA (large-v3-turbo, float16) nếu khả dụng; fallback về CPU (small, int8)."""
+    try:
+        import ctranslate2  # type: ignore
+
+        if ctranslate2.get_cuda_device_count() > 0:
+            return "cuda", "large-v3-turbo", "float16"
+    except Exception:
+        pass
+    return "cpu", "small", "int8"
+
+
 class VoiceASRService:
-    """Dịch vụ VAD + ASR + Normalizer dùng faster-whisper (CTranslate2) tối ưu cho CPU."""
+    """Dịch vụ VAD + ASR + Normalizer dùng faster-whisper (CTranslate2), tự động GPU/CPU."""
 
     def __init__(
         self,
@@ -136,9 +148,24 @@ class VoiceASRService:
         beam_size: Optional[int] = None,
     ) -> None:
         _load_env_file()
-        self.model_name = model_name or os.getenv("ASR_MODEL_NAME", "small")
-        self.device = device or os.getenv("ASR_DEVICE", "cpu")
-        default_compute = "int8" if self.device == "cpu" else "float16"
+        auto_device, auto_model, auto_compute = _detect_auto_device_and_model()
+        env_device = os.getenv("ASR_DEVICE", "auto").strip().lower()
+        if device:
+            self.device = device
+        elif env_device in ("", "auto"):
+            self.device = auto_device
+        else:
+            self.device = env_device
+
+        env_model = os.getenv("ASR_MODEL_NAME", "auto").strip()
+        if model_name:
+            self.model_name = model_name
+        elif env_model.lower() in ("", "auto"):
+            self.model_name = "large-v3-turbo" if self.device == "cuda" else auto_model
+        else:
+            self.model_name = env_model
+
+        default_compute = "float16" if self.device == "cuda" else "int8"
         self.compute_type = compute_type or os.getenv("ASR_COMPUTE_TYPE", default_compute)
         self.vad_threshold = float(
             vad_threshold if vad_threshold is not None else os.getenv("VAD_THRESHOLD", "0.5")

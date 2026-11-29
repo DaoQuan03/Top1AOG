@@ -113,7 +113,9 @@ Người A **chỉ** chỉnh sửa trong các đường dẫn sau:
 2. **Hỏi lại biến thể còn thiếu:** Khi gọi `POST /api/v1/cart/manage` (action `add`) mà thiếu màu/size, `store_backend` trả về `ManageCartResponse(status="missing_variants", missing_variants=[...], available_variants={...})` → Guardrail/Harness dừng hỏi lại người dùng đúng biến thể còn thiếu.
 3. **Bàn giao nhập PIN (`Secure Handoff`):** Khi gọi `POST /api/v1/orders/checkout/prepare` nhận `PrepareCheckoutResponse(requires_pin_confirm=True, checkout_session_id=...)`, `ai_service` phát WebSocket event `REQUIRE_PIN_CONFIRM` kèm payload đó sang Frontend và dừng lượt (`status="require_pin_confirm"`). Frontend tự gửi mã PIN sang `CONFIRM_PIN_ENDPOINT`.
 4. **Cảnh báo hiệu chỉnh ngưỡng `avg_logprob` trong `configs/policies.yaml` (Quan trọng):**
-   * Hiện `configs/policies.yaml` đang để tạm `high: -0.45`, `medium: -0.75`, `low: -0.85`.
-   * Tuy nhiên, đo đạc thực tế trên `faster-whisper small` cho thấy nhóm `clean`/`light` có `avg_logprob` thấp nhất khoảng **`-0.4719`**, còn nhóm nhiễu nặng (`heavy`, SNR 0–5 dB) rớt xuống quanh **`-0.5912`**.
-   * Nếu giữ nguyên `low: -0.85`, **ngay cả audio nhiễu nặng cũng sẽ không kích hoạt được nhánh hỏi lại (`CLARIFY`)** của Guardrail.
-   * **Hành động cần chốt ở Ngày 4–5:** Sau khi có kết quả đầy đủ trên 200 file + 20–30 câu thu mic thật, Người A cần kéo ngưỡng `low` trong `configs/policies.yaml` lên quanh **`-0.55` đến `-0.65`** (và điều chỉnh `high`/`medium` tương ứng) để tách đúng nhóm rõ vs. nhóm nhiễu.
+   * Kết quả đo Vòng 2 trên đủ 200 file (`large-v3-turbo`, GPU T4 — xem chi tiết tại `data_pipeline/asr_data/ASR_EVAL_ROUND2.md`):
+     * `clean` (n=140): Norm WER = **`9.20%`**, `avg_logprob` p10 = `-0.3206`, mean = `-0.2293`
+     * `light` (n=40): Norm WER = **`10.39%`**, `avg_logprob` p10 = `-0.3417`, mean = `-0.2543`
+     * `heavy` (n=20): Norm WER = **`21.98%`**, `avg_logprob` p10 = `-0.4838`, min = `-0.6137`
+   * Nếu giữ nguyên `low: -0.85` trong `configs/policies.yaml`, **ngay cả audio nhiễu nặng cũng sẽ không kích hoạt được nhánh hỏi lại (`CLARIFY`)**.
+   * **Đề xuất mốc tạm thời cho Người A cập nhật ngay vào `configs/policies.yaml`:** `high: -0.35`, `medium: -0.45`, `low: -0.50` *(sẽ tinh chỉnh lần cuối sau khi thu 25 câu mic thật ngày 01/12)*.
