@@ -1,0 +1,18 @@
+# Audio binaries & archives (khong day len Git)
+data/asr_eval/*.wav
+data/asr_eval/**/*.wav
+*.wav
+*.mp3
+*.zip
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Local env & runtime caches
+.env
+.cache/
+.pytest_cache/
