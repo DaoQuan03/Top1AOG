@@ -1,0 +1,238 @@
+"""
+store_backend/search_engine.py
+[NGƯỜI B] Hybrid Search tốc độ cao (< 30 ms trên 1.675 sản phẩm):
+- SQLite FTS5 (BM25) + bộ lọc cứng (brand, category, price, rating, is_mall, location, variants, sort_by)
+- RapidFuzz gợi ý tên hãng (suggested_brands + hint) khi tìm kiếm rỗng để Agent Harness tự sửa lỗi ASR.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import unicodedata
+from typing import Any, Dict, List, Optional, Tuple
+
+from rapidfuzz import fuzz, process
+
+from shared.schemas import ProductItem, SearchProductsArgs, SearchProductsResponse
+from store_backend.database import db_session
+
+
+def _strip_accents(text: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).replace("đ", "d").replace("Đ", "D")
+
+
+def _tokenize_fts_query(keyword: str) -> str:
+    """Chuyển keyword tự do thành biểu thức FTS5 an toàn (tránh lỗi cú pháp dấu ngoặc/ký tự đặc biệt)."""
+    tokens = re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword.strip())
+    if not tokens:
+        return ""
+    return " OR ".join(f'"{tok}"*' for tok in tokens)
+
+
+def ensure_fts_index(conn: sqlite3.Connection) -> None:
+    """Khởi tạo và đồng bộ bảng ảo SQLite FTS5 nếu chưa có hoặc chưa có dữ liệu."""
+    conn.execute(
+        """
+        CREATE VIRTUAL TABLE IF NOT EXISTS products_fts USING fts5(
+            product_id UNINDEXED,
+            name,
+            brand,
+            category,
+            description,
+            tokenize='unicode61 remove_diacritics 2'
+        );
+        """
+    )
+    fts_count = conn.execute("SELECT COUNT(*) FROM products_fts;").fetchone()[0]
+    prod_count = conn.execute("SELECT COUNT(*) FROM products;").fetchone()[0]
+    if fts_count != prod_count and prod_count > 0:
+        conn.execute("DELETE FROM products_fts;")
+        conn.execute(
+            """
+            INSERT INTO products_fts (product_id, name, brand, category, description)
+            SELECT product_id, name, brand, category, COALESCE(description, '')
+            FROM products;
+            """
+        )
+
+
+def _row_to_product_item(row: sqlite3.Row) -> ProductItem:
+    variants_raw = row["variants"]
+    variants = json.loads(variants_raw) if isinstance(variants_raw, str) else (variants_raw or {})
+    return ProductItem(
+        product_id=row["product_id"],
+        name=row["name"],
+        brand=row["brand"],
+        category=row["category"],
+        price=int(row["price"]),
+        original_price=int(row["original_price"]) if row["original_price"] is not None else None,
+        rating=float(row["rating"]),
+        sold_count=int(row["sold_count"]),
+        is_mall=bool(row["is_mall"]),
+        location=row["location"],
+        thumbnail_url=row["thumbnail_url"],
+        variants=variants,
+        description=row["description"],
+        stock=int(row["stock"]),
+    )
+
+
+def _matches_variants(product_variants: Dict[str, List[str]], requested: Optional[Dict[str, str]]) -> bool:
+    if not requested:
+        return True
+    norm_prod = {
+        k.strip().lower(): [_strip_accents(str(v).strip().lower()) for v in vals]
+        for k, vals in product_variants.items()
+    }
+    for req_k, req_v in requested.items():
+        if not req_v or not str(req_v).strip():
+            continue
+        k_lower = req_k.strip().lower()
+        v_norm = _strip_accents(str(req_v).strip().lower())
+        available = norm_prod.get(k_lower, [])
+        if not available:
+            return False
+        if not any(v_norm == avail or v_norm in avail or avail in v_norm for avail in available):
+            return False
+    return True
+
+
+def _suggest_brands(
+    conn: sqlite3.Connection,
+    brand_query: Optional[str],
+    keyword: Optional[str],
+    top_k: int = 3,
+) -> List[str]:
+    rows = conn.execute("SELECT DISTINCT brand FROM products ORDER BY brand;").fetchall()
+    canonical_brands = [r["brand"] for r in rows]
+    if not canonical_brands:
+        return []
+
+    probe_terms: List[str] = []
+    if brand_query and brand_query.strip():
+        probe_terms.append(brand_query.strip())
+    if keyword and keyword.strip():
+        probe_terms.append(keyword.strip())
+        probe_terms.extend(t for t in re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword) if len(t) >= 2)
+
+    best_scores: Dict[str, float] = {}
+    for term in probe_terms:
+        matches = process.extract(term, canonical_brands, scorer=fuzz.WRatio, limit=top_k)
+        for cand_brand, score, _ in matches:
+            if score >= 45.0:
+                best_scores[cand_brand] = max(best_scores.get(cand_brand, 0.0), float(score))
+
+    ranked = sorted(best_scores.items(), key=lambda x: x[1], reverse=True)
+    return [b for b, _ in ranked[:top_k]]
+
+
+def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
+    """Thực thi Hybrid Search (SQLite FTS5 BM25 + lọc cứng + RapidFuzz suggestion)."""
+    with db_session() as conn:
+        ensure_fts_index(conn)
+
+        where_clauses: List[str] = ["p.stock > 0"]
+        params: List[Any] = []
+        use_fts = False
+        fts_query = _tokenize_fts_query(args.keyword) if args.keyword else ""
+
+        if fts_query:
+            use_fts = True
+
+        if args.brand and args.brand.strip():
+            where_clauses.append("LOWER(p.brand) = LOWER(?)")
+            params.append(args.brand.strip())
+
+        if args.category and args.category.strip():
+            where_clauses.append("LOWER(p.category) LIKE LOWER(?)")
+            params.append(f"%{args.category.strip()}%")
+
+        if args.min_price is not None:
+            where_clauses.append("p.price >= ?")
+            params.append(args.min_price)
+
+        if args.max_price is not None:
+            where_clauses.append("p.price <= ?")
+            params.append(args.max_price)
+
+        if args.min_rating is not None:
+            where_clauses.append("p.rating >= ?")
+            params.append(args.min_rating)
+
+        if args.is_mall is not None:
+            where_clauses.append("p.is_mall = ?")
+            params.append(1 if args.is_mall else 0)
+
+        if args.location and args.location.strip():
+            where_clauses.append("LOWER(p.location) LIKE LOWER(?)")
+            params.append(f"%{args.location.strip()}%")
+
+        sort_sql_map = {
+            "price_asc": "p.price ASC, p.rating DESC",
+            "price_desc": "p.price DESC, p.rating DESC",
+            "rating_desc": "p.rating DESC, p.sold_count DESC",
+            "bestseller": "p.sold_count DESC, p.rating DESC",
+        }
+
+        if use_fts:
+            order_by = sort_sql_map.get(args.sort_by, "bm25(products_fts) ASC, p.rating DESC, p.sold_count DESC")
+            sql = f"""
+                SELECT p.*
+                FROM products p
+                JOIN products_fts ON p.product_id = products_fts.product_id
+                WHERE products_fts MATCH ? AND {' AND '.join(where_clauses)}
+                ORDER BY {order_by}
+                LIMIT ?
+            """
+            query_params = [fts_query, *params, max(args.limit * 5, 50)]
+        else:
+            order_by = sort_sql_map.get(args.sort_by, "p.is_mall DESC, p.rating DESC, p.sold_count DESC")
+            sql = f"""
+                SELECT p.*
+                FROM products p
+                WHERE {' AND '.join(where_clauses)}
+                ORDER BY {order_by}
+                LIMIT ?
+            """
+            query_params = [*params, max(args.limit * 5, 50)]
+
+        rows = conn.execute(sql, query_params).fetchall()
+        matched_items: List[ProductItem] = []
+        for row in rows:
+            prod = _row_to_product_item(row)
+            if _matches_variants(prod.variants, args.variants):
+                matched_items.append(prod)
+
+        total_found = len(matched_items)
+        final_items = matched_items[: args.limit]
+
+        applied_filters = {
+            k: v
+            for k, v in args.model_dump(exclude_none=True).items()
+            if k not in ("app", "limit")
+        }
+
+        suggested_brands: List[str] = []
+        hint: Optional[str] = None
+        if not final_items:
+            suggested_brands = _suggest_brands(conn, args.brand, args.keyword, top_k=3)
+            if suggested_brands:
+                queried = args.brand or args.keyword or ""
+                hint = (
+                    f"Không tìm thấy sản phẩm khớp với '{queried}'. "
+                    f"Gợi ý các thương hiệu gần giống trong kho: {', '.join(suggested_brands)}. "
+                    "Hãy thử gọi lại search_products với tên hãng gợi ý hoặc nới lỏng bộ lọc giá."
+                )
+            else:
+                hint = "Không tìm thấy sản phẩm phù hợp với bộ lọc hiện tại. Hãy thử nới lỏng khoảng giá hoặc bỏ bớt điều kiện lọc."
+
+        return SearchProductsResponse(
+            items=final_items,
+            total_found=total_found,
+            applied_filters=applied_filters,
+            suggested_brands=suggested_brands,
+            hint=hint,
+        )
