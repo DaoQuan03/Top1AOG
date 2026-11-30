@@ -1,12 +1,30 @@
 /k_ho_ch_tri_n_khai_voice_shopping_agent_team_2_ng_i.md
+
+# Audio binaries & archives (khong day len Git, tru 4 file mau demo)
+data/asr_eval/*.wav
+data/asr_eval/**/*.wav
+*.wav
+!frontend/public/samples/*.wav
+*.mp3
+*.zip
+
+# Frontend build deps
+frontend/node_modules/
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+
+# Local env, runtime caches & model artifacts
 .env
 .env.*
 !.env.example
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.venv/
-.ipynb_checkpoints/
+.cache/
 /data_pipeline/llm_data/outputs/
 /data_pipeline/llm_data/datasets/
 /data_pipeline/llm_data/reports/

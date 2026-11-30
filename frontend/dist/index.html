@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Shopping Agent — Agent Harness</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @keyframes pulseRing {
+      0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+      70% { transform: scale(1.03); box-shadow: 0 0 0 18px rgba(239, 68, 68, 0); }
+      100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+    }
+    .mic-recording { animation: pulseRing 1.4s infinite; }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .step-enter { animation: slideIn 0.25s ease-out forwards; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans antialiased">
+
+  <!-- Top Header -->
+  <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur border-b border-slate-800">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 flex items-center justify-center shadow-lg shadow-indigo-500/20">
+          <i data-lucide="bot" class="w-6 h-6 text-white"></i>
+        </div>
+        <div>
+          <h1 class="font-bold text-base sm:text-lg tracking-tight text-white flex items-center gap-2">
+            Voice Shopping Agent
+            <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">Agent Harness</span>
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block">Silero VAD + Faster-Whisper + Normalizer + Guardrail + Secure PIN Handoff</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <span id="header-latency-pill" class="hidden md:inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+          <i data-lucide="zap" class="w-3.5 h-3.5 text-amber-400"></i>
+          <span>Sẵn sàng</span>
+        </span>
+        <button id="open-cart-btn" class="relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm font-medium transition">
+          <i data-lucide="shopping-cart" class="w-4 h-4 text-cyan-400"></i>
+          <span class="hidden sm:inline">Giỏ hàng & Đơn</span>
+          <span id="cart-badge-count" class="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 text-xs font-bold rounded-full bg-cyan-500 text-slate-950">0</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-6">
+
+    <!-- AI COMMAND CENTER (50/50 split: VoiceDock + HarnessLog) -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <!-- Left: VoiceDock -->
+      <div id="voice-dock-root" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between shadow-xl"></div>
+
+      <!-- Right: HarnessLog -->
+      <div id="harness-log-root" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col shadow-xl min-h-[340px]"></div>
+    </section>
+
+    <!-- PRODUCT GRID SECTION -->
+    <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-5">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
+        <div>
+          <h2 class="text-base font-semibold text-white flex items-center gap-2">
+            <i data-lucide="store" class="w-5 h-5 text-cyan-400"></i>
+            <span>Kho sản phẩm Mock Store</span>
+            <span id="product-count-badge" class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">Đang tải...</span>
+          </h2>
+          <p class="text-xs text-slate-400 mt-0.5">Mỗi sản phẩm được đánh số <span class="text-cyan-300 font-semibold">#1, #2, #3...</span> để gọi trực tiếp bằng giọng nói.</p>
+        </div>
+
+        <div id="category-filters" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <div id="suggested-brands-bar" class="hidden mb-4"></div>
+      <div id="product-grid-root" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+    </section>
+  </main>
+
+  <!-- Slide-over Cart & Orders Drawer -->
+  <div id="cart-drawer-overlay" class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm hidden"></div>
+  <aside id="cart-drawer-root" class="fixed top-0 right-0 z-50 h-full w-full max-w-md bg-slate-900 border-l border-slate-800 shadow-2xl transform translate-x-full transition-transform duration-200 flex flex-col"></aside>
+
+  <!-- Product Detail & Reviews Modal -->
+  <div id="product-detail-modal" class="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm hidden items-center justify-center p-4"></div>
+
+  <!-- Secure Handoff PIN Confirm Modal -->
+  <div id="pin-modal-root" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-4"></div>
+
+  <!-- Toast Container -->
+  <div id="toast-root" class="fixed bottom-5 right-5 z-50 space-y-2 pointer-events-none"></div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

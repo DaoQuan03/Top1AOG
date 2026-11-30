@@ -1,0 +1,207 @@
+# ==============================================================================
+# configs/slang_mapping.yaml
+# [NGƯỜI B] Từ điển chuẩn hóa tiếng lóng giá tiền, tên hãng, voucher, đơn hàng
+# Nạp động bởi ai_service/voice/normalizer.py (không hardcode trong Python)
+# ==============================================================================
+
+# 1. Các cụm thay thế ưu tiên cao (so khớp cụm dài trước, không phân biệt hoa thường)
+phrase_replacements:
+  # --- Địa điểm ---
+  "thành phố hồ chí minh": "TP.HCM"
+
+  # --- Mã voucher đọc rời chữ cái ---
+  "t e c h hai trăm ca": "TECH200K"
+  "tếch hai trăm ca": "TECH200K"
+  "f r e e s h i p ba mươi ca": "FREESHIP30K"
+  "free ship ba mươi ca": "FREESHIP30K"
+  "g i a m mười p t": "GIAM10PT"
+  "giảm mười p t": "GIAM10PT"
+  "f a s h i o n năm mươi ca": "FASHION50K"
+  "pha sừn năm mươi ca": "FASHION50K"
+  "v i p mười lăm p t": "VIP15PT"
+  "n e w u s e r hai mươi lăm ca": "NEWUSER25K"
+
+  # --- Dung lượng bộ nhớ ---
+  "một trăm hai mươi tám ghi": "128GB"
+  "hai trăm năm mươi sáu ghi": "256GB"
+  "năm trăm mười hai ghi": "512GB"
+
+  # --- Size giày đọc bằng chữ ---
+  "size ba mươi chín": "size 39"
+  "size bốn mươi mốt": "size 41"
+  "size bốn mươi hai": "size 42"
+  "size bốn mươi ba": "size 43"
+  "size bốn mươi": "size 40"
+
+  # --- Số thứ tự & số lượng phổ biến ---
+  "số một": "số 1"
+  "số hai": "số 2"
+  "số ba": "số 3"
+  "số bốn": "số 4"
+  "số năm": "số 5"
+  "số lượng một": "số lượng 1"
+  "số lượng hai": "số lượng 2"
+  "số lượng ba": "số lượng 3"
+  "số lượng bốn": "số lượng 4"
+  "hai cái": "2 cái"
+  "ba chiếc": "3 chiếc"
+  "bốn chiếc": "4 chiếc"
+  "một đôi": "1 đôi"
+  "hai đôi": "2 đôi"
+  "một món": "1 món"
+
+  # --- Đánh giá sao đọc bằng chữ ---
+  "bốn phẩy năm sao": "4.5 sao"
+  "bốn phẩy bảy sao": "4.7 sao"
+  "bốn phẩy tám sao": "4.8 sao"
+  "bốn phẩy chín sao": "4.9 sao"
+  "bốn sao": "4 sao"
+  "năm sao": "5 sao"
+  "xanh ti tan": "xanh titan"
+  "hàng môn": "hàng Mall"
+  "side-rel": "size L"
+  "sai re-m": "size M"
+  "size gm": "size M"
+  "sire 40": "size 40"
+  "siger xl": "size XL"
+  "áo thương": "áo thun"
+  "áo thùng": "áo thun"
+  "bàn phiếm": "bàn phím"
+  "tay nghe": "tai nghe"
+  "cơ logic": "cơ Logitech"
+
+# 2. Phiên âm tên hãng / từ tiếng Anh hay bị ASR nghe nhầm (phủ đủ 12 hãng + thanh toán)
+brand_mishearings:
+  "giày nai": "giày Nike"
+  "sneaker nay": "sneaker Nike"
+  "thun nai": "thun Nike"
+  "nai kì": "Nike"
+  "nai kỳ": "Nike"
+  "sô ly": "Sony"
+  "sô ni": "Sony"
+  "xô ni": "Sony"
+  "lô gi tếch": "Logitech"
+  "lô ghi tếch": "Logitech"
+  "lo rích": "Logitech"
+  "ki chon": "Keychron"
+  "ki cron": "Keychron"
+  "kây chung": "Keychron"
+  "u ni lô": "Uniqlo"
+  "u ni cờ lô": "Uniqlo"
+  "a đi đát": "Adidas"
+  "a di đát": "Adidas"
+  "cun mết": "Coolmate"
+  "kun mết": "Coolmate"
+  "khung mết": "Coolmate"
+  "coolomate": "Coolmate"
+  "coolomets": "Coolmate"
+  "e pót": "AirPods"
+  "e pốt": "AirPods"
+  "áp pồ": "Apple"
+  "áp bồ": "Apple"
+  "sao mi": "Xiaomi"
+  "xao mi": "Xiaomi"
+  "di bi eo": "JBL"
+  "gi bi eo": "JBL"
+  "pu ma": "Puma"
+  "pù ma": "Puma"
+  "fuma": "Puma"
+  "sam sung": "Samsung"
+  "sóp pi pây": "ShopeePay"
+  "shop bi pây": "ShopeePay"
+  "xi ô đi": "COD"
+
+# 3. Cụm tiếng lóng giá tiền đặc biệt
+special_price_phrases:
+  "nửa củ": 500000
+  "nửa chai": 500000
+  "nửa triệu": 500000
+  "chính cũ": 9000000
+  "chính củ": 9000000
+
+# 4. Từ chỉ số tiếng Việt (dùng để ghép với đơn vị giá tiền)
+number_words:
+  "không": 0
+  "một": 1
+  "mốt": 1
+  "hai": 2
+  "ba": 3
+  "bốn": 4
+  "tư": 4
+  "năm": 5
+  "lăm": 5
+  "sáu": 6
+  "bảy": 7
+  "tám": 8
+  "chín": 9
+  "mười": 10
+  "mười một": 11
+  "mười hai": 12
+  "mười ba": 13
+  "mười bốn": 14
+  "mười lăm": 15
+  "mười sáu": 16
+  "mười bảy": 17
+  "mười tám": 18
+  "mười chín": 19
+  "hai mươi": 20
+  "hai mươi lăm": 25
+  "ba mươi": 30
+  "năm mươi": 50
+  "một trăm": 100
+  "hai trăm": 200
+  "ba trăm": 300
+  "bốn trăm": 400
+  "bốn trăm năm mươi": 450
+  "năm trăm": 500
+  "sáu trăm": 600
+  "bảy trăm": 700
+  "tám trăm": 800
+  "chín trăm": 900
+
+# 5. Đơn vị tiếng lóng giá tiền (hệ số nhân VNĐ)
+price_units:
+  "củ": 1000000
+  "cụ": 1000000
+  "cũ": 1000000
+  "cu": 1000000
+  "của": 1000000
+  "chai": 1000000
+  "triệu": 1000000
+  "lít": 100000
+  "xị": 100000
+  "cành": 1000
+  "trành": 1000
+  "cạnh": 1000
+  "ca": 1000
+  "nghìn": 1000
+  "ngàn": 1000
+
+# 6. Chữ số lẻ sau đơn vị (vd: 'hai củ rưỡi' -> +0.5, '1 triệu 2' -> +0.2, '1 củ 8' -> +0.8)
+fractional_suffixes:
+  "rưỡi": 0.5
+  "rửa": 0.5
+  "mốt": 0.1
+  "một": 0.1
+  "hai": 0.2
+  "ba": 0.3
+  "tư": 0.4
+  "bốn": 0.4
+  "năm": 0.5
+  "sáu": 0.6
+  "bảy": 0.7
+  "tám": 0.8
+  "chín": 0.9
+  "1": 0.1
+  "2": 0.2
+  "3": 0.3
+  "4": 0.4
+  "5": 0.5
+  "6": 0.6
+  "7": 0.7
+  "8": 0.8
+  "9": 0.9
+
+# 7. Tiền tố mã đơn hàng đọc rời chữ cái (vd: 'O R D một không một' -> 'ORD101')
+order_id_prefixes:
+  "o r d": "ORD"

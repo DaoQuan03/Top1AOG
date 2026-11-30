@@ -1,4 +1,4 @@
-# BÀN GIAO ĐẦU VIỆC CHO NGƯỜI A (LLM CORE & AGENT HARNESS)
+ BÀN GIAO ĐẦU VIỆC CHO NGƯỜI A (LLM CORE & AGENT HARNESS)
 
 Tài liệu này tổng hợp toàn bộ hạ tầng, hợp đồng giao tiếp (`shared/`) và kho dữ liệu thật (`store_backend/mock_store.db` + bản đầy đủ `data_pipeline/catalog_summary.json`) đã hoàn tất để **Người A** bắt tay vào làm song song ngay lập tức mà không bị block bởi Người B.
 
@@ -112,3 +112,10 @@ Người A **chỉ** chỉnh sửa trong các đường dẫn sau:
 1. **Tự sửa lỗi ASR nghe nhầm hãng:** Khi gọi `POST /api/v1/products/search` trả về `items=[]` kèm `suggested_brands` và `hint`, vòng lặp `loop.py` đẩy feedback theo `self_correction.yaml` ngược lại Qwen để tự gọi lại với tên hãng đúng.
 2. **Hỏi lại biến thể còn thiếu:** Khi gọi `POST /api/v1/cart/manage` (action `add`) mà thiếu màu/size, `store_backend` trả về `ManageCartResponse(status="missing_variants", missing_variants=[...], available_variants={...})` → Guardrail/Harness dừng hỏi lại người dùng đúng biến thể còn thiếu.
 3. **Bàn giao nhập PIN (`Secure Handoff`):** Khi gọi `POST /api/v1/orders/checkout/prepare` nhận `PrepareCheckoutResponse(requires_pin_confirm=True, checkout_session_id=...)`, `ai_service` phát WebSocket event `REQUIRE_PIN_CONFIRM` kèm payload đó sang Frontend và dừng lượt (`status="require_pin_confirm"`). Frontend tự gửi mã PIN sang `CONFIRM_PIN_ENDPOINT`.
+4. **Cảnh báo hiệu chỉnh ngưỡng `avg_logprob` trong `configs/policies.yaml` (Quan trọng):**
+   * Kết quả đo Vòng 2 trên đủ 200 file (`large-v3-turbo`, GPU T4 — xem chi tiết tại `data_pipeline/asr_data/ASR_EVAL_ROUND2.md`):
+     * `clean` (n=140): Norm WER = **`9.20%`**, `avg_logprob` p10 = `-0.3206`, mean = `-0.2293`
+     * `light` (n=40): Norm WER = **`10.39%`**, `avg_logprob` p10 = `-0.3417`, mean = `-0.2543`
+     * `heavy` (n=20): Norm WER = **`21.98%`**, `avg_logprob` p10 = `-0.4838`, min = `-0.6137`
+   * Nếu giữ nguyên `low: -0.85` trong `configs/policies.yaml`, **ngay cả audio nhiễu nặng cũng sẽ không kích hoạt được nhánh hỏi lại (`CLARIFY`)**.
+   * **Đề xuất mốc tạm thời cho Người A cập nhật ngay vào `configs/policies.yaml`:** `high: -0.35`, `medium: -0.45`, `low: -0.50` *(sẽ tinh chỉnh lần cuối sau khi thu 25 câu mic thật ngày 01/12)*.
