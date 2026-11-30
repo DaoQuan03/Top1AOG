@@ -23,6 +23,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
+from ai_service.harness.rest_adapter import run_harness_turn, should_use_harness
 from ai_service.voice.normalizer import normalize_text
 from ai_service.voice.tts import synthesize_to_result
 from ai_service.voice.vad_asr import transcribe
@@ -277,9 +278,12 @@ def run_agent_turn(
 ) -> Dict[str, Any]:
     """
     Điểm cắm Agent Harness duy nhất:
-    - Tối 30/11: Chạy Harness Stub gọi thật Store DB để kiểm chứng trọn 4 kịch bản demo.
-    - Ngày 01/12: Người A thay thân hàm này bằng Qwen GGUF + ai_service/harness/loop.py.
+    - Khi có LLM (LLM_BASE_URL hoặc LLM_GGUF_PATH / LLM_GGUF_REPO) hoặc AGENT_MODE=harness:
+      chạy trực tiếp Agent Harness của Người A (gọi Store in-memory qua ASGITransport).
+    - Khi chưa cấu hình model (hoặc AGENT_MODE=stub): fallback về Stub để UI vẫn chạy thử được.
     """
+    if should_use_harness():
+        return run_harness_turn(app, session_id, raw_text, normalized_text, asr_info)
     state = _get_stub_session(session_id)
     logs: List[Dict[str, Any]] = []
     step_num = 1
@@ -797,8 +801,17 @@ def api_agent_voice(
     )
 
     total_latency_ms = int((time.perf_counter() - t_total) * 1000)
+    derived_status = turn.get("status") or (
+        "require_pin"
+        if turn.get("require_pin")
+        else "clarify"
+        if (turn.get("ui_payload") or {}).get("type") == "clarify"
+        else "done"
+    )
     return {
         "session_id": session_id,
+        "status": derived_status,
+        "expect_reply": turn.get("expect_reply", derived_status in ("clarify", "require_cancel_confirm")),
         "reply_text": turn["reply_text"],
         "audio_base64": audio_base64,
         "asr_info": asr_info,

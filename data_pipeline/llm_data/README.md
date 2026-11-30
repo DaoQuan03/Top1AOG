@@ -17,12 +17,29 @@ python -m pytest ai_service/harness/test_harness.py -q
 ```
 
 Chỉ copy `.env.example` khi chưa có `.env`, tránh ghi đè cấu hình riêng.
-Điền `TEACHER_BASE_URL`, `TEACHER_MODEL`, `TEACHER_API_KEY` của dịch vụ Teacher
+Nếu chọn Teacher API, điền `TEACHER_BASE_URL`, `TEACHER_MODEL`, `TEACHER_API_KEY` của dịch vụ Teacher
 tương thích OpenAI mà đội được phép sử dụng. URL gồm `/v1`; không commit key.
 Teacher cần trả JSON và đủ context cho catalog + schema. Sinh 1.000 mẫu có thể
 tốn phí API; lệnh `--dry-run` không gọi API. Script không tự chạy sinh dữ liệu khi import.
 
 ## 2. Rà catalog và sinh dataset
+
+Cách không cần API: sinh hội thoại có nhãn từ Mock Store bằng template:
+
+```powershell
+python -m data_pipeline.llm_data.gen_mock_dataset --database store_backend/mock_store.db
+```
+
+Lệnh chỉ đọc DB, lọc các nhãn nghi vấn theo tên/hãng/danh mục rồi sinh 1.000 hội thoại.
+Bộ hiện tại giữ lại 347/1.675 sản phẩm, có bốn danh mục; gồm 853 train và 147 validation.
+Đầu ra ở `datasets/`: train.jsonl, val.jsonl, catalog_summary.json, mock_dataset_report.json
+và gói `mock_training_data.zip` để upload lên Drive. Không sửa DB hoặc catalog gốc của B.
+Đây là dữ liệu tổng hợp theo template, không thay cho hội thoại người thật. Việc lọc tên
+chỉ là heuristic, không bảo đảm mọi nhãn đều đúng. Mỗi mẫu có data_origin=synthetic_templates;
+evaluation dùng validation cùng nguồn luôn ghi independent_validation=false và không chứng nhận
+quality gate thực tế. Cần bổ sung tập kiểm tra độc lập trước khi nghiệm thu.
+
+Cách Teacher API vẫn có sẵn nếu đội muốn bổ sung dữ liệu đa dạng hơn:
 
 ```powershell
 python -m data_pipeline.llm_data.gen_llm_dataset --dry-run
@@ -56,52 +73,68 @@ giúp rà lỗi; lần chạy mới sinh lại, chưa hỗ trợ resume cuộc g
 
 ## 3. Mở notebook trên Colab/Kaggle
 
-- Khuyến nghị Colab Pro, ưu tiên L4 24 GB nếu được cấp; T4 16 GB là phương án khác.
-  High RAM nếu có. Loại GPU thực tế phụ thuộc tài nguyên được cấp.
-- Kaggle: chọn GPU T4 x2, bật Internet để cài thư viện/tải model. Notebook dùng
-  GPU số 0; không coi hai GPU 16 GB là một GPU 32 GB. Không chọn TPU cho notebook này.
-- CPU chỉ phù hợp DRY_RUN và script kiểm tra/sinh dữ liệu qua API.
-- Clone/giải nén repo đầy đủ, kèm `shared/`, `configs/`, và hai file JSONL vào runtime.
-  Nếu dùng repo riêng tư, dùng cách tải/xác thực riêng, không ghi token vào cell.
+`finetune_qwen.ipynb` hiện là **một notebook độc lập**, hướng tới Colab Pro.
+Upload đúng file đó lên Colab, không cần clone repo hay upload code/YAML.
+Schema, prompt, script sinh dữ liệu/eval và cấu hình đều đã được nhúng trong notebook.
+Mặc định notebook sinh/dùng dữ liệu mock bằng template, không cần API.
 
-Chạy cell theo thứ tự:
+1. Mở Colab → Upload notebook → chọn `finetune_qwen.ipynb`.
+2. Upload **mock_training_data.zip** đã chuẩn bị vào `MyDrive/VoiceShoppingAgent/data/`.
+   Hoặc upload `mock_store.db` và để notebook tự sinh hội thoại từ DB trên Colab.
+   Mặc định **train thật**: `DRY_RUN=False`, `DEBUG=False`, `DATA_SOURCE="mock"`, `USE_DRIVE=True`.
+   ZIP được mở ra thành train/val/catalog + báo cáo, không cần tự giải nén.
+3. Nếu chọn `DATA_SOURCE="upload"`: chọn `train.jsonl`, `val.jsonl`, `catalog_summary.json` đã rà.
+   Nếu file đã có ở Drive/data thì không yêu cầu upload lại. `DATA_SOURCE="drive"`
+   dùng file đã đặt trực tiếp trong thư mục data. Muốn thay bộ dữ liệu, bật FORCE_UPLOAD ở cell dữ liệu.
+4. Nếu muốn dùng Teacher thay template, chọn `DATA_SOURCE="teacher"`, điền URL/model và thêm
+   `TEACHER_API_KEY` trong Colab Secrets. Chỉ bật `GENERATE_DATASET=True` và
+   `CATALOG_REVIEWED=True` sau khi B đã rà catalog. Teacher có phí API riêng;
+   không dùng credit Colab. Có thể sinh bằng CPU, không cần giữ GPU trong lúc gọi API.
+5. Chọn runtime **L4**, bật RAM cao cấp nếu được cấp. Với mock dataset do notebook sinh,
+   bước lọc/schema/hash được kiểm tra tự động; không cần giả vờ catalog đã được review thủ công.
+   Với dữ liệu upload/Teacher riêng, vẫn cần `CATALOG_REVIEWED=True` sau khi đã rà.
+   Bấm chạy các cell từ đầu: notebook kiểm tra dữ liệu
+   trước khi cài bộ train GPU/tải model, sau đó train thật, không bắt buộc debug.
+6. Giữ `DRY_RUN=False`, `DEBUG=False` để train thật.
+   Mặc định Qwen2.5-3B-Instruct, QLoRA 4-bit, rank 16, context 4.096, hai epoch.
+   Batch tự chọn theo VRAM thực tế, hoặc đặt BATCH_SIZE thủ công.
+7. Cell đánh giá chấm model ngay trên GPU Colab, không cần API host. Kết quả debug
+   luôn không đạt quality gate. Cần đo lại trên endpoint deploy trước khi tích hợp.
+8. Bật `DOWNLOAD_ZIP=True` nếu muốn tải adapter/log và dataset/catalog về máy.
+   Kết quả/checkpoint vẫn nằm trên Drive. Khi đã lưu đủ, disconnect/delete runtime để ngừng tiêu GPU.
 
-1. Đặt `PROJECT_ROOT` đến thư mục repo. Nếu mở ngay trong thư mục gốc thì dùng mặc định.
-   Có thể gán biến môi trường trước cell hoặc sửa biểu thức đường dẫn trực tiếp.
-2. Để `DRY_RUN=True`; chạy tất cả cell. Nếu chưa có dataset, notebook báo
-   `DATA_READY=False` và không train. Đây không phải kiểm tra thành công dữ liệu train.
-3. Sau khi dữ liệu sẵn sàng, đặt `DRY_RUN=False`, `DEBUG=True`; chạy từ đầu.
-   Chế độ này chạy ba bước, thử eval/checkpoint/xuất adapter trên ít mẫu.
-4. Đọc log, kiểm tra `debug/final_adapter/adapter_config.json`, file trọng số adapter,
-   tokenizer, checkpoint và `sanity_reply.txt`. Debug không đại diện chất lượng model.
-5. Train thật: `DRY_RUN=False`, `DEBUG=False`; chạy lại từ đầu. Model mặc định
-   Qwen2.5-3B-Instruct, QLoRA 4-bit, LoRA rank 16, batch 1, context 4.096, hai epoch.
-   Thông số lấy từ YAML; không cần 7B ngay. Có thể tăng lên 7B sau khi đo 3B.
-6. Notebook sẽ báo lỗi nếu hội thoại vượt context; rút prompt/state hoặc tăng context,
-   không âm thầm cắt mất đáp án. Context của JSON schema + state có thể khá dài.
+Với số dư tham khảo **495,42 compute units**, chưa có mức CU/giờ thực tế nên không
+cam kết số giờ GPU. Điền mức Colab đang hiển thị vào `CU_PER_HOUR` để xem ước lượng.
+L4 là lựa chọn bắt đầu cho 3B; A100 có thể cân nhắc khi thử 7B hoặc cần thêm VRAM.
+Không cần H100. Không chọn TPU cho notebook QLoRA CUDA này.
 
-Colab: bật `MOUNT_DRIVE=True` và đặt `OUTPUT_ROOT` vào thư mục riêng trong Drive
-để checkpoint tồn tại khi runtime bị ngắt. Dataset có thể để trên disk runtime.
-Nếu để output mặc định ở `/content`, phải sao lưu trước khi phiên kết thúc.
-Kaggle: output mặc định `/kaggle/working/voice-shopping-output`; dùng Save Version /
-Save & Run All để lưu Output. Tải checkpoint từ phiên trước làm input và đặt
-`RESUME_FROM_CHECKPOINT` tới checkpoint cụ thể để tiếp tục.
-Giá trị `"latest"` chỉ tìm trong thư mục RUN_DIR hiện tại, không tự tìm checkpoint ở Drive.
+`RESUME_FROM_CHECKPOINT="latest"` tìm checkpoint trong đúng RUN_NAME/model/debug-full.
+Có thể điền đường dẫn cụ thể, nhưng nên giữ cùng RUN_NAME. Notebook kiểm tra chữ ký
+dữ liệu/model/batch/context khi resume; khác cấu hình thì dùng RUN_NAME mới.
+Không ghi đè một thư mục đã có checkpoint mà chưa chọn resume.
+Khi chọn mock, notebook sinh dataset trước khi train nếu chưa có. Với dữ liệu ngoài,
+thiếu dữ liệu hoặc catalog chưa duyệt thì dừng trước train.
+Vượt context sẽ báo ID/độ dài, không cắt mất đáp án. Chỉ assistant cuối được tính loss.
 
-Đầu ra train thật: `outputs/qwen-shopping/` (hoặc OUTPUT_ROOT đã chọn), gồm:
+Đầu ra trên Drive: `VoiceShoppingAgent/runs/<RUN_NAME>/<MODEL_NAME>/full/`:
 
-- `final_adapter/`: adapter và tokenizer; cần base model tương ứng khi nạp.
-- `checkpoints/`: checkpoint có trạng thái optimizer để resume.
-- `run_config.json`: thông số, hash dữ liệu, revision base model và GPU thực tế.
-- `training_log.json`, `train_results.json`, `eval_results.json`, `packages.txt`.
-- `sanity_reply.txt`: một câu sinh thử, không phải quality gate.
-- `adapter_and_logs.zip`: adapter/tokenizer/log; không gom checkpoint/model lớn.
+- `final_adapter/`, `checkpoints/`: adapter/tokenizer và checkpoint để resume.
+- `preflight.json`, `run_manifest.json`: thông số, hash dữ liệu/source, revision model/GPU thực tế.
+- `progress.json`, `training_log.json`, `train_results.json`, `eval_results.json`, `packages.txt`.
+- `colab_eval_report.json`: chỉ số đo trên Colab, không thay thế báo cáo endpoint.
+- `adapter_and_logs.zip`, `dataset_and_catalog.zip`: file tải về.
+- `merged_model/` hoặc `gguf/` nếu bật xuất model tương ứng ở cell đầu.
 
-Notebook có cell tải ZIP trên Colab và xuất kết quả qua Kaggle Output. Không tự upload
-model/dataset lên Hub công khai. Kiểm tra giấy phép base model, dữ liệu và công cụ trước
-khi phân phối. Thư viện GPU được cài theo YAML, phiên bản thực tế ghi trong packages.txt;
-cần giữ file này cùng artifact để tái lập môi trường. Chưa xác minh chạy train GPU
-trên máy local hiện tại.
+Thư viện GPU chỉ cài khi tắt DRY_RUN; phiên bản thực tế ghi trong packages.txt.
+Notebook không tự upload model/dataset lên Hub công khai. Chưa chạy train GPU tại local.
+Để cập nhật snapshot sau khi sửa helper/schema/prompt, chạy lại:
+
+```powershell
+python -m data_pipeline.llm_data.build_colab_notebook
+python -m pytest ai_service/harness/test_harness.py data_pipeline/llm_data/test_colab_notebook.py -q
+```
+
+`build_colab_notebook.py` chỉ dùng để bảo trì ở repo; không cần upload nó lên Colab.
 
 ## 4. Host và chạy quality gate
 

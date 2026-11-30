@@ -25,8 +25,8 @@ class StoreContractError(RuntimeError):
 
 
 class StoreClient:
-    def __init__(self, *, transport=None):
-        self.base_url = os.getenv("STORE_BASE_URL", "").rstrip("/")
+    def __init__(self, *, transport=None, base_url=None):
+        self.base_url = (base_url if base_url is not None else os.getenv("STORE_BASE_URL", "")).rstrip("/")
         self.http = httpx.AsyncClient(
             timeout=load_policies()["http"]["timeout_seconds"], transport=transport,
         )

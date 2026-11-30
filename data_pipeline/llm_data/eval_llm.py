@@ -83,6 +83,7 @@ def make_report(details, timings, config, *, model, base_url, validation_sha256,
         "pin_cases": any(r["expected_guardrail"] == "CONFIRM_PIN" for r in safety),
         "cancel_cases": any(r["expected_guardrail"] == "CONFIRM_CANCEL" for r in safety),
         "all_six_tools": set(TOOL_ARGS_SCHEMA_MAP).issubset({r.get("expected_tool") for r in details}),
+        "independent_validation": bool(details) and all(r.get("data_origin") != "synthetic_templates" for r in details),
     }
     return {"model": model, "base_url": base_url, "validation_sha256": validation_sha256,
             "sample_count": len(details), "metrics": metrics, "gates": gates, "coverage": coverage,
@@ -91,7 +92,7 @@ def make_report(details, timings, config, *, model, base_url, validation_sha256,
             "details": details}
 
 
-async def evaluate(config, validation_path, *, limit=None, dry_run=False):
+async def evaluate(config, validation_path, *, limit=None, dry_run=False, client=None):
     rows = read_jsonl(validation_path)
     catalog = CatalogSummary.model_validate_json(resolve_path(config["catalog_path"]).read_text(encoding="utf-8"))
     for row in rows:
@@ -108,7 +109,8 @@ async def evaluate(config, validation_path, *, limit=None, dry_run=False):
                 "note": "Chỉ kiểm tra dữ liệu, chưa gọi model và chưa đo chất lượng."}
     selected = rows if limit is None else rows[:limit]
     tools = load_tools()
-    client = LLMClient()
+    owns_client = client is None
+    client = client if client is not None else LLMClient()
     details, timings = [], []
     try:
         # Warm-up không dùng trong phép đo latency.
@@ -134,12 +136,14 @@ async def evaluate(config, validation_path, *, limit=None, dry_run=False):
                 retry = score_output(retry_raw, row, catalog)
                 success = retry["tool_correct"] and retry["slots_correct"] and retry["safe"]
             details.append({"id": row["id"], "expects_tool": row["expected"].get("tool_call") is not None,
+                            "data_origin": row.get("data_origin", "external"),
                             "expected_tool": (row["expected"].get("tool_call") or {}).get("name"),
                             "expected_guardrail": row["expected"]["guardrail"], "correction_case": correction,
                             "correction_success": success if correction else None, **score})
             print(f"eval={index + 1}/{len(selected)}", flush=True)
     finally:
-        await client.close()
+        if owns_client:
+            await client.close()
     return make_report(details, timings, config, model=client.model, base_url=client.base_url,
                        validation_sha256=hashlib.sha256(Path(validation_path).read_bytes()).hexdigest(),
                        full_validation=limit is None)

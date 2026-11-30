@@ -159,7 +159,11 @@ def training_messages(row, tools):
 
 
 def user_tokens(row):
-    text = " ".join(m["content"] for m in row["messages"] if m["role"] == "user")
+    messages = row["messages"]
+    if row.get("expected", {}).get("correction"):
+        # Không để đoạn feedback cố định lấn át phép so sánh câu người dùng.
+        messages = messages[:-2]
+    text = " ".join(m["content"] for m in messages if m["role"] == "user")
     return set(text.casefold().split())
 
 
@@ -182,12 +186,16 @@ def split_samples(rows, config):
         rng.shuffle(grouped)
         desired = math.ceil(sum(map(len, grouped)) * config["dataset"]["validation_fraction"])
         count = 0
+        # Chọn cả nhóm nhưng tránh lấy dư thêm một nhóm lớn chỉ vì thiếu vài mẫu.
+        while grouped:
+            best = min(grouped, key=lambda group: abs(count + len(group) - desired))
+            if count and abs(count + len(best) - desired) >= abs(count - desired):
+                break
+            grouped.remove(best)
+            validation.extend(best)
+            count += len(best)
         for group in grouped:
-            if count < desired:
-                validation.extend(group)
-                count += len(group)
-            else:
-                train.extend(group)
+            train.extend(group)
     if len(validation) < config["dataset"]["min_validation_samples"] or not train:
         raise ValueError("Không đủ nhóm validation; tăng số mẫu/nhóm độc lập.")
     return train, validation
