@@ -1,0 +1,286 @@
+"""
+ai_service/voice/vad_asr.py
+[NGƯỜI B] Pipeline Silero VAD (ONNX tích hợp trong faster-whisper) + Whisper (CTranslate2)
++ VoiceTextNormalizer, trả về đúng schema shared.schemas.ASRResult.
+Xuất hàm chuẩn: transcribe(audio_bytes: bytes) -> ASRResult.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import wave
+from pathlib import Path
+from typing import Any, List, Optional, Tuple
+
+import numpy as np
+
+from ai_service.voice.normalizer import get_normalizer
+from shared.schemas import ASRResult
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_CATALOG_PATH = PROJECT_ROOT / "data_pipeline" / "catalog_summary.json"
+
+
+def _load_env_file() -> None:
+    env_path = PROJECT_ROOT / ".env"
+    if not env_path.exists():
+        return
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+def _build_domain_initial_prompt() -> str:
+    """Xây initial_prompt động từ catalog_summary.json giúp Whisper nhận đúng tên hãng & voucher."""
+    catalog_path = Path(os.getenv("CATALOG_SUMMARY_PATH", str(DEFAULT_CATALOG_PATH)))
+    if not catalog_path.is_absolute():
+        catalog_path = (PROJECT_ROOT / catalog_path).resolve()
+    if not catalog_path.exists():
+        return "Sony, Apple, Samsung, Logitech, JBL, Xiaomi, Keychron, Nike, Adidas, Puma, Uniqlo, Coolmate, ShopeePay, COD."
+    try:
+        data = json.loads(catalog_path.read_text(encoding="utf-8"))
+        brands = ", ".join(data.get("brands", []))
+        vouchers = ", ".join(v["code"] for v in data.get("vouchers", []) if "code" in v)
+        return (
+            f"Mua sắm tiếng Việt: {brands}. "
+            f"Mã giảm giá: {vouchers}. "
+            "ShopeePay, COD, Card, sneaker, AirPods, Red Switch, Brown Switch, Blue Switch, 128GB, 256GB, 512GB."
+        )
+    except Exception:
+        return "Sony, Apple, Samsung, Logitech, JBL, Xiaomi, Keychron, Nike, Adidas, Puma, Uniqlo, Coolmate, ShopeePay, COD."
+
+
+def _resolve_ffmpeg_exe() -> str:
+    system_ffmpeg = shutil.which("ffmpeg")
+    if system_ffmpeg:
+        return system_ffmpeg
+    import imageio_ffmpeg  # type: ignore
+
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def decode_audio_bytes_to_16k_float(audio_bytes: bytes, sample_rate: int = 16000) -> Tuple[np.ndarray, float]:
+    """
+    Chuyển bytes audio (WAV/MP3/WebM/OGG) về mảng float32 mono 16kHz và thời lượng (giây).
+    Ưu tiên fast-path đọc trực tiếp WAV PCM_16 16kHz mono để đạt độ trễ thấp nhất.
+    """
+    if len(audio_bytes) >= 12 and audio_bytes[:4] == b"RIFF" and audio_bytes[8:12] == b"WAVE":
+        try:
+            with wave.open(io.BytesIO(audio_bytes), "rb") as wf:
+                if wf.getframerate() == sample_rate and wf.getnchannels() == 1 and wf.getsampwidth() == 2:
+                    raw = wf.readframes(wf.getnframes())
+                    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    duration = round(len(samples) / sample_rate, 2)
+                    return samples, duration
+        except Exception:
+            pass
+
+    # Fallback: dùng ffmpeg decode mọi định dạng từ micro trình duyệt (WebM/Opus/MP3/Ogg)
+    ffmpeg_exe = _resolve_ffmpeg_exe()
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".audio", delete=False) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+        cmd = [
+            ffmpeg_exe,
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            tmp_path,
+            "-f",
+            "s16le",
+            "-acodec",
+            "pcm_s16le",
+            "-ac",
+            "1",
+            "-ar",
+            str(sample_rate),
+            "pipe:1",
+        ]
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        if proc.returncode != 0 or not proc.stdout:
+            err = proc.stderr.decode("utf-8", errors="replace")
+            raise RuntimeError(f"Không thể decode audio_bytes qua ffmpeg: {err}")
+        samples = np.frombuffer(proc.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+        duration = round(len(samples) / sample_rate, 2)
+        return samples, duration
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+
+
+def _detect_auto_device_and_model() -> Tuple[str, str, str]:
+    """Tự chọn GPU CUDA (large-v3-turbo, float16) nếu khả dụng; fallback về CPU (small, int8)."""
+    try:
+        import ctranslate2  # type: ignore
+
+        if ctranslate2.get_cuda_device_count() > 0:
+            return "cuda", "large-v3-turbo", "float16"
+    except Exception:
+        pass
+    return "cpu", "small", "int8"
+
+
+class VoiceASRService:
+    """Dịch vụ VAD + ASR + Normalizer dùng faster-whisper (CTranslate2), tự động GPU/CPU."""
+
+    def __init__(
+        self,
+        model_name: Optional[str] = None,
+        device: Optional[str] = None,
+        compute_type: Optional[str] = None,
+        vad_threshold: Optional[float] = None,
+        beam_size: Optional[int] = None,
+    ) -> None:
+        _load_env_file()
+        auto_device, auto_model, auto_compute = _detect_auto_device_and_model()
+        env_device = os.getenv("ASR_DEVICE", "auto").strip().lower()
+        if device:
+            self.device = device
+        elif env_device in ("", "auto"):
+            self.device = auto_device
+        else:
+            self.device = env_device
+
+        env_model = os.getenv("ASR_MODEL_NAME", "auto").strip()
+        if model_name:
+            self.model_name = model_name
+        elif env_model.lower() in ("", "auto"):
+            self.model_name = "large-v3-turbo" if self.device == "cuda" else auto_model
+        else:
+            self.model_name = env_model
+
+        default_compute = "float16" if self.device == "cuda" else "int8"
+        self.compute_type = compute_type or os.getenv("ASR_COMPUTE_TYPE", default_compute)
+        self.vad_threshold = float(
+            vad_threshold if vad_threshold is not None else os.getenv("VAD_THRESHOLD", "0.5")
+        )
+        self.beam_size = int(
+            beam_size if beam_size is not None else os.getenv("ASR_BEAM_SIZE", "1")
+        )
+        self.language = os.getenv("ASR_LANGUAGE", "vi")
+        self.initial_prompt = _build_domain_initial_prompt()
+        self._model: Any = None
+        self._normalizer = get_normalizer()
+
+    def _get_model(self) -> Any:
+        if self._model is None:
+            from faster_whisper import WhisperModel  # type: ignore
+
+            cpu_threads = int(os.getenv("ASR_CPU_THREADS", "4"))
+            self._model = WhisperModel(
+                self.model_name,
+                device=self.device,
+                compute_type=self.compute_type,
+                cpu_threads=cpu_threads,
+            )
+        return self._model
+
+    def transcribe_array(self, samples: np.ndarray, duration_sec: float) -> ASRResult:
+        t0 = time.perf_counter()
+        model = self._get_model()
+
+        segments_iter, _info = model.transcribe(
+            samples,
+            language=self.language,
+            beam_size=self.beam_size,
+            temperature=(0.0, 0.2),
+            compression_ratio_threshold=2.2,
+            repetition_penalty=1.1,
+            no_repeat_ngram_size=3,
+            vad_filter=True,
+            vad_parameters={
+                "threshold": self.vad_threshold,
+                "min_silence_duration_ms": 300,
+                "speech_pad_ms": 200,
+            },
+            initial_prompt=self.initial_prompt,
+            condition_on_previous_text=False,
+        )
+        segments = list(segments_iter)
+
+        if not segments:
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            return ASRResult(
+                raw_text="",
+                normalized_text="",
+                avg_logprob=-2.5,
+                no_speech_prob=1.0,
+                duration_sec=duration_sec,
+                latency_ms=latency_ms,
+                applied_normalizations=[],
+            )
+
+        raw_parts: List[str] = []
+        weighted_logprob = 0.0
+        weighted_nospeech = 0.0
+        total_weight = 0.0
+
+        for seg in segments:
+            text_piece = (seg.text or "").strip()
+            if text_piece:
+                raw_parts.append(text_piece)
+            seg_dur = max(0.1, float(seg.end - seg.start))
+            weighted_logprob += float(seg.avg_logprob) * seg_dur
+            weighted_nospeech += float(seg.no_speech_prob) * seg_dur
+            total_weight += seg_dur
+
+        raw_text = " ".join(raw_parts).strip()
+        avg_logprob = round(weighted_logprob / max(total_weight, 1e-6), 4)
+        no_speech_prob = round(min(1.0, max(0.0, weighted_nospeech / max(total_weight, 1e-6))), 4)
+
+        normalized_text, applied = self._normalizer.normalize(raw_text)
+        latency_ms = int((time.perf_counter() - t0) * 1000)
+
+        return ASRResult(
+            raw_text=raw_text,
+            normalized_text=normalized_text,
+            avg_logprob=avg_logprob,
+            no_speech_prob=no_speech_prob,
+            duration_sec=duration_sec,
+            latency_ms=latency_ms,
+            applied_normalizations=applied,
+        )
+
+    def transcribe(self, audio_bytes: bytes) -> ASRResult:
+        samples, duration_sec = decode_audio_bytes_to_16k_float(audio_bytes)
+        return self.transcribe_array(samples, duration_sec)
+
+    def transcribe_file(self, audio_path: str | Path) -> ASRResult:
+        data = Path(audio_path).read_bytes()
+        return self.transcribe(data)
+
+
+_DEFAULT_ASR_SERVICE: Optional[VoiceASRService] = None
+
+
+def get_asr_service() -> VoiceASRService:
+    global _DEFAULT_ASR_SERVICE
+    if _DEFAULT_ASR_SERVICE is None:
+        _DEFAULT_ASR_SERVICE = VoiceASRService()
+    return _DEFAULT_ASR_SERVICE
+
+
+def transcribe(audio_bytes: bytes) -> ASRResult:
+    """Hàm chuẩn xuất ra cho ai_service/main.py (Hợp đồng Mục 3)."""
+    return get_asr_service().transcribe(audio_bytes)
+
+
+def transcribe_file(audio_path: str | Path) -> ASRResult:
+    """Hàm tiện ích cho eval_asr.py đọc trực tiếp file WAV."""
+    return get_asr_service().transcribe_file(audio_path)
