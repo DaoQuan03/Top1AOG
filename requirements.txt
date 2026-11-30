@@ -1,6 +1,7 @@
 # Core API & Validation
 fastapi>=0.115.0
 uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
 pydantic>=2.10.0
 PyYAML>=6.0.2
 requests>=2.32.0

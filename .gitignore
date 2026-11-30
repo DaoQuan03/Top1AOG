@@ -1,9 +1,13 @@
-# Audio binaries & archives (khong day len Git)
+# Audio binaries & archives (khong day len Git, tru 4 file mau demo)
 data/asr_eval/*.wav
 data/asr_eval/**/*.wav
 *.wav
+!frontend/public/samples/*.wav
 *.mp3
 *.zip
+
+# Frontend build deps
+frontend/node_modules/
 
 # Python caches & virtualenvs
 __pycache__/
