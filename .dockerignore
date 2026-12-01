@@ -1,0 +1,24 @@
+# Git & local dev environments
+.git
+.gitignore
+.venv
+venv
+.env
+.pytest_cache
+.cache
+
+# Python caches
+**/__pycache__
+**/*.pyc
+**/*.pyo
+
+# Heavy eval audio & datasets (khong dua vao Docker image; giu 4 file mau trong frontend/public/samples/)
+data/
+data_pipeline/asr_data/real_mic_samples/
+data_pipeline/llm_data/datasets/
+data_pipeline/llm_data/reports/
+*.zip
+*.ipynb
+
+# Frontend node_modules (neu co)
+frontend/node_modules
