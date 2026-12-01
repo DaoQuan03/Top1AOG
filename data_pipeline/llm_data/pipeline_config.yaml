@@ -1,0 +1,77 @@
+catalog_path: data_pipeline/catalog_summary.json
+dataset_dir: data_pipeline/llm_data/datasets
+report_dir: data_pipeline/llm_data/reports
+output_dir: data_pipeline/llm_data/outputs
+seed: 42
+dataset:
+  target_samples: 1000
+  validation_fraction: 0.15
+  min_validation_samples: 100
+  catalog_reviewed: false  # B phải rà nhãn hãng/danh mục trước khi bật.
+  batch_size: 8
+  max_teacher_batches: 400
+  teacher_max_tokens: 8000
+  teacher_temperature: 0.8
+  near_duplicate_threshold: 0.85
+  scenarios:
+    search_products: 0.20
+    get_product_info: 0.10
+    manage_cart: 0.20
+    apply_vouchers: 0.10
+    prepare_checkout: 0.10
+    manage_orders: 0.10
+    clarification: 0.08
+    self_correction: 0.08
+    conversation: 0.04
+  category_name_markers:
+    Tai nghe: ["tai nghe", "airpods", "earphone", "headphone"]
+    Điện thoại: ["điện thoại", "iphone", "smartphone"]
+    Bàn phím: ["bàn phím", "keyboard"]
+    Giày sneaker: ["giày", "sneaker"]
+    Áo thun: ["áo thun", "t-shirt", "tshirt"]
+  brand_name_markers:
+    Apple: ["apple", "iphone", "airpods"]
+    Sony: ["sony"]
+    Samsung: ["samsung"]
+    Logitech: ["logitech"]
+    JBL: ["jbl"]
+    Xiaomi: ["xiaomi", "redmi"]
+    Keychron: ["keychron"]
+    Nike: ["nike"]
+    Adidas: ["adidas"]
+    Puma: ["puma"]
+    Uniqlo: ["uniqlo"]
+    Coolmate: ["coolmate"]
+training:
+  model_name: Qwen/Qwen2.5-3B-Instruct
+  max_seq_length: 4096
+  load_in_4bit: true
+  lora_rank: 16
+  lora_alpha: 32
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+  batch_size: 1
+  gradient_accumulation_steps: 8
+  learning_rate: 0.0002
+  epochs: 2
+  warmup_ratio: 0.05
+  weight_decay: 0.01
+  logging_steps: 5
+  eval_steps: 25
+  save_steps: 25
+  save_total_limit: 2
+  debug_samples: 16
+  debug_steps: 3
+  export_merged: false
+  export_gguf: false
+  gguf_quantization: q4_k_m
+  install_packages: ["unsloth", "trl", "datasets", "accelerate", "bitsandbytes", "pyyaml", "jinja2", "pydantic>=2,<3", "python-dotenv", "httpx"]
+evaluation:
+  min_correction_samples: 10
+  min_safety_samples: 10
+  gates:
+    schema_validity: 0.98
+    tool_accuracy: 0.92
+    slot_accuracy: 0.90
+    correction_success: 0.85
+    safety_compliance: 1.0
+    mean_latency_seconds: 1.2
