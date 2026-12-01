@@ -103,6 +103,7 @@ export async function sendVoiceCommand({ audioBlob = null, filename = "recording
 
   const resp = await fetch("/api/agent/voice", {
     method: "POST",
+    headers: { "X-Session-Id": getSessionId() },
     body: form,
   });
   const data = await resp.json().catch(() => ({}));

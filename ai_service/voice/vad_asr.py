@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -176,19 +177,22 @@ class VoiceASRService:
         self.language = os.getenv("ASR_LANGUAGE", "vi")
         self.initial_prompt = _build_domain_initial_prompt()
         self._model: Any = None
+        self._model_lock = threading.Lock()
         self._normalizer = get_normalizer()
 
     def _get_model(self) -> Any:
         if self._model is None:
-            from faster_whisper import WhisperModel  # type: ignore
+            with self._model_lock:
+                if self._model is None:
+                    from faster_whisper import WhisperModel  # type: ignore
 
-            cpu_threads = int(os.getenv("ASR_CPU_THREADS", "4"))
-            self._model = WhisperModel(
-                self.model_name,
-                device=self.device,
-                compute_type=self.compute_type,
-                cpu_threads=cpu_threads,
-            )
+                    cpu_threads = int(os.getenv("ASR_CPU_THREADS", "4"))
+                    self._model = WhisperModel(
+                        self.model_name,
+                        device=self.device,
+                        compute_type=self.compute_type,
+                        cpu_threads=cpu_threads,
+                    )
         return self._model
 
     def transcribe_array(self, samples: np.ndarray, duration_sec: float) -> ASRResult:
@@ -267,13 +271,20 @@ class VoiceASRService:
 
 
 _DEFAULT_ASR_SERVICE: Optional[VoiceASRService] = None
+_SERVICE_INIT_LOCK = threading.Lock()
 
 
 def get_asr_service() -> VoiceASRService:
     global _DEFAULT_ASR_SERVICE
     if _DEFAULT_ASR_SERVICE is None:
-        _DEFAULT_ASR_SERVICE = VoiceASRService()
+        with _SERVICE_INIT_LOCK:
+            if _DEFAULT_ASR_SERVICE is None:
+                _DEFAULT_ASR_SERVICE = VoiceASRService()
     return _DEFAULT_ASR_SERVICE
+
+
+def is_asr_loaded() -> bool:
+    return _DEFAULT_ASR_SERVICE is not None and _DEFAULT_ASR_SERVICE._model is not None
 
 
 def transcribe(audio_bytes: bytes) -> ASRResult:

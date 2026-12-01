@@ -52,9 +52,11 @@ def resolve_sqlite_path(database_url: str | None = None) -> Path:
 
 def get_connection(database_url: str | None = None) -> sqlite3.Connection:
     db_path = resolve_sqlite_path(database_url)
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn = sqlite3.connect(str(db_path), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA journal_mode = WAL;")
+    conn.execute("PRAGMA busy_timeout = 15000;")
     return conn
 
 

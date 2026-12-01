@@ -19,13 +19,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from ai_service.voice.normalizer import normalize_text
 from ai_service.voice.tts import synthesize_to_result
-from ai_service.voice.vad_asr import transcribe
+from ai_service.voice.vad_asr import is_asr_loaded, transcribe
+from shared.endpoints import SESSION_ID_HEADER
 from shared.schemas import (
     ASRResult,
     PrepareCheckoutResponse,
@@ -729,7 +730,12 @@ def health_check() -> Dict[str, Any]:
     with db_session() as conn:
         prod_count = conn.execute("SELECT COUNT(*) FROM products;").fetchone()[0]
         voucher_count = conn.execute("SELECT COUNT(*) FROM vouchers;").fetchone()[0]
-    return {"status": "ok", "products": prod_count, "vouchers": voucher_count}
+    return {
+        "status": "ok",
+        "products": prod_count,
+        "vouchers": voucher_count,
+        "asr_ready": is_asr_loaded(),
+    }
 
 
 # 2. Endpoint hợp nhất duy nhất cho lệnh thoại/text (dùng `def` thường để chạy trong threadpool)
@@ -737,9 +743,11 @@ def health_check() -> Dict[str, Any]:
 def api_agent_voice(
     audio: Optional[UploadFile] = File(default=None),
     text: Optional[str] = Form(default=None),
-    session_id: str = Form(default="default_session"),
+    session_id: Optional[str] = Form(default=None),
+    x_session_id: Optional[str] = Header(default=None, alias=SESSION_ID_HEADER),
 ) -> Dict[str, Any]:
     t_total = time.perf_counter()
+    resolved_session_id = (x_session_id or session_id or "default_session").strip() or "default_session"
 
     if audio is None and (not text or not text.strip()):
         raise HTTPException(status_code=400, detail="Phải cung cấp file 'audio' hoặc chuỗi 'text'.")
@@ -774,7 +782,7 @@ def api_agent_voice(
             "applied_normalizations": applied,
         }
 
-    turn = run_agent_turn(session_id, raw_text, normalized_text, asr_info)
+    turn = run_agent_turn(resolved_session_id, raw_text, normalized_text, asr_info)
 
     # Tổng hợp giọng nói phản hồi bằng Edge-TTS thật (có cache)
     audio_base64: Optional[str] = None
@@ -798,7 +806,7 @@ def api_agent_voice(
 
     total_latency_ms = int((time.perf_counter() - t_total) * 1000)
     return {
-        "session_id": session_id,
+        "session_id": resolved_session_id,
         "reply_text": turn["reply_text"],
         "audio_base64": audio_base64,
         "asr_info": asr_info,
