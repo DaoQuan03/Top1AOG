@@ -289,15 +289,22 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
             where_clauses.append("LOWER(p.brand) = LOWER(?)")
             params.append(args.brand.strip())
 
-        # Nếu keyword có lặp lại chính tên brand đã lọc cứng ở trên, bỏ token brand ra khỏi FTS5
-        # để tránh keyword như "tủ lạnh Samsung" khớp nhầm toàn bộ sản phẩm Samsung khi chạy FTS.
+        # Nếu keyword có lặp lại chính tên brand đã lọc cứng ở trên, hoặc chỉ gồm từ chung ("sản phẩm", "hãng")
+        # hay chuỗi lỗi âm của chính brand đó ("lỗ di tích" với brand="Logitech"), lọc sạch khỏi FTS5
+        # để tránh trả về 0 sản phẩm khi người dùng nói "tìm sản phẩm của hãng Logitech".
         effective_keyword = args.keyword or ""
         if effective_keyword and args.brand and args.brand.strip():
             brand_norm = _strip_accents(args.brand.strip().lower())
+            brand_fillers = {"san", "pham", "hang", "cua", "thuong", "hieu", "cac", "nhung", "tim", "kiem", "xem", "cho", "minh", "to"}
             rem_tokens = [
                 tok for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", effective_keyword)
-                if _strip_accents(tok.lower()) != brand_norm
+                if _strip_accents(tok.lower()) != brand_norm and _strip_accents(tok.lower()) not in brand_fillers
             ]
+            # Nếu phần còn lại chính là cách đọc gần âm của brand đang lọc (vd: 'lỗ di tích' ~ 'logitech'), bỏ khỏi FTS5
+            if rem_tokens:
+                joined_rem = "".join(_strip_accents(t.lower()) for t in rem_tokens)
+                if fuzz.ratio(joined_rem, brand_norm) >= 55.0:
+                    rem_tokens = []
             effective_keyword = " ".join(rem_tokens)
 
         fts_query = _tokenize_fts_query(effective_keyword) if effective_keyword else ""
