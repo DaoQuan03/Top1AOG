@@ -130,9 +130,22 @@ class Harness:
         if not state.last_viewed_products and has_ordinal_ref and is_item_action and not is_search_intent:
             return await clarify("Bạn chưa tìm sản phẩm nào trước đó, bạn muốn mình tìm sản phẩm gì trước nhé?")
 
+        # Chuẩn hóa tên hãng đọc lệch đa âm tiết trước khi đưa vào LLM
+        # (vd: PhoWhisper nghe 'Logitech' -> 'lỗi di tích' / 'nuôi di tích' -> chuẩn hóa thành 'Logitech').
+        llm_text = text
+        try:
+            from store_backend.search_engine import resolve_phonetic_brand_in_text
+
+            resolved_text, brand_fix = resolve_phonetic_brand_in_text(text)
+            if brand_fix:
+                llm_text = resolved_text
+                await log("SELF_CORRECTION", f"brand_phonetic: '{brand_fix[0]}' -> '{brand_fix[1]}'", "warning")
+        except Exception:
+            llm_text = text
+
         messages = [{"role": "system", "content": render_prompt(
             "agent_system", tools=load_tools(), state=self.states.context(state),
-        )}, *state.history, {"role": "user", "content": text}]
+        )}, *state.history, {"role": "user", "content": llm_text}]
 
         seen_empty_searches = set()
         for attempt in range(self.policy["max_steps"]):

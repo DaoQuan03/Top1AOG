@@ -199,6 +199,61 @@ def _suggest_brands(
     return [b for b, _ in ranked[:top_k]]
 
 
+def resolve_phonetic_brand_in_text(text: str, *, min_score: float = 55.0, min_margin: float = 15.0) -> Tuple[str, Optional[Tuple[str, str]]]:
+    """
+    Tầng chuẩn hóa tên hãng gần âm trước LLM (chỉ xử lý cụm đa âm tiết 2–4 từ như
+    'lỗi di tích' -> 'Logitech', 'u ni cờ lô' -> 'Uniqlo', 'a đi đát' -> 'Adidas').
+    Khóa an toàn 2 lớp (score >= 55 và khoảng cách top1 - top2 >= 15) để không bao giờ
+    ép nhầm sản phẩm ngoài kho (laptop Dell, tủ lạnh, đồng hồ Casio...).
+    Trả về (normalized_text, (original_span, canonical_brand) | None).
+    """
+    if not text or not text.strip():
+        return text, None
+    try:
+        with db_session() as conn:
+            canonical_brands = [
+                r["brand"] for r in conn.execute("SELECT DISTINCT brand FROM products ORDER BY brand;").fetchall()
+            ]
+    except Exception:
+        return text, None
+
+    if not canonical_brands:
+        return text, None
+    b_low = [b.lower() for b in canonical_brands]
+    low_t = text.lower()
+    # Nếu câu đã chứa đúng tên hãng chuẩn trong kho thì không đụng vào
+    if any(re.search(rf"(?<!\w){re.escape(b)}(?!\w)", low_t) for b in b_low):
+        return text, None
+
+    tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[0-9A-Za-zÀ-ỹ]+", text)]
+    # Trong cụm đa âm tiết, giữ lại 'co' ở giữa để bắt 'u ni cờ lô', chỉ chặn từ đầu/cuối là từ chung
+    hard_stop = _GENERIC_SEARCH_TOKENS - {"co"}
+    best = None  # (score, start, end, raw_span, canonical_brand)
+    for n in (4, 3, 2):
+        for i in range(len(tokens) - n + 1):
+            slice_t = tokens[i : i + n]
+            norms = [_strip_accents(w.lower()) for w, _, _ in slice_t]
+            if norms[0] in _GENERIC_SEARCH_TOKENS or norms[-1] in _GENERIC_SEARCH_TOKENS:
+                continue
+            if any(w.isdigit() or w in hard_stop for w in norms):
+                continue
+            joined = "".join(norms)
+            if len(joined) < 4:
+                continue
+            top2 = process.extract(joined, b_low, scorer=fuzz.ratio, limit=2)
+            s1, idx1 = float(top2[0][1]), int(top2[0][2])
+            s2 = float(top2[1][1]) if len(top2) > 1 else 0.0
+            if s1 >= min_score and (s1 - s2) >= min_margin:
+                if best is None or s1 > best[0]:
+                    best = (s1, slice_t[0][1], slice_t[-1][2], text[slice_t[0][1] : slice_t[-1][2]], canonical_brands[idx1])
+
+    if best is None:
+        return text, None
+    _, start, end, raw_span, canonical_brand = best
+    updated = text[:start] + canonical_brand + text[end:]
+    return updated, (raw_span, canonical_brand)
+
+
 def suggest_brands_for_text(text: str, *, exclude_brand: Optional[str] = None, top_k: int = 3) -> List[str]:
     """
     Gợi ý thương hiệu gần âm trực tiếp từ câu nói gốc của người dùng (dùng làm cầu nối SELF_CORRECTION
