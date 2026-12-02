@@ -116,7 +116,9 @@ class Harness:
         # Thoát sớm (Early Exit -> clarify): người dùng gọi theo thứ tự ("số 1", "đôi số 2", "cái kia")
         # để xem chi tiết / thêm giỏ khi danh sách đang xem (last_viewed_products) còn rỗng.
         t_low = text.strip().lower()
-        has_ordinal_ref = bool(re.search(r"\b(?:số|thứ)\s*[1-9]\b|\bcái kia\b|\bmón lúc nãy\b", t_low))
+        has_ordinal_ref = bool(
+            re.search(r"\b(?:số|thứ)\s*[1-9]\b|\bcái kia\b|\bmón lúc nãy\b|\bđầu tiên\b|\bcuối cùng\b", t_low)
+        )
         is_item_action = any(
             k in t_low
             for k in (

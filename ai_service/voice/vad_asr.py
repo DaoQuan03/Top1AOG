@@ -10,22 +10,26 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
 import time
 import wave
+from collections import Counter
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple, get_args
 
 import numpy as np
 
 from ai_service.voice.normalizer import get_normalizer
-from shared.schemas import ASRResult
+from shared.schemas import ASRResult, PrepareCheckoutArgs
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_CATALOG_PATH = PROJECT_ROOT / "data_pipeline" / "catalog_summary.json"
+DEFAULT_DB_PATH = PROJECT_ROOT / "store_backend" / "mock_store.db"
 
 
 def _load_env_file() -> None:
@@ -40,24 +44,105 @@ def _load_env_file() -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-def _build_domain_initial_prompt() -> str:
-    """Xây initial_prompt động từ catalog_summary.json giúp Whisper nhận đúng tên hãng & voucher."""
-    catalog_path = Path(os.getenv("CATALOG_SUMMARY_PATH", str(DEFAULT_CATALOG_PATH)))
-    if not catalog_path.is_absolute():
-        catalog_path = (PROJECT_ROOT / catalog_path).resolve()
-    if not catalog_path.exists():
-        return "Sony, Apple, Samsung, Logitech, JBL, Xiaomi, Keychron, Nike, Adidas, Puma, Uniqlo, Coolmate, ShopeePay, COD."
-    try:
-        data = json.loads(catalog_path.read_text(encoding="utf-8"))
-        brands = ", ".join(data.get("brands", []))
-        vouchers = ", ".join(v["code"] for v in data.get("vouchers", []) if "code" in v)
-        return (
-            f"Mua sắm tiếng Việt: {brands}. "
-            f"Mã giảm giá: {vouchers}. "
-            "ShopeePay, COD, Card, sneaker, AirPods, Red Switch, Brown Switch, Blue Switch, 128GB, 256GB, 512GB."
-        )
-    except Exception:
-        return "Sony, Apple, Samsung, Logitech, JBL, Xiaomi, Keychron, Nike, Adidas, Puma, Uniqlo, Coolmate, ShopeePay, COD."
+def _dedupe_terms(terms: List[str], max_words: int = 120) -> str:
+    seen = set()
+    kept: List[str] = []
+    word_count = 0
+    for term in terms:
+        clean = " ".join(str(term).strip().split())
+        if not clean:
+            continue
+        key = clean.lower()
+        if key in seen:
+            continue
+        n_words = len(clean.split())
+        if word_count + n_words > max_words:
+            break
+        seen.add(key)
+        kept.append(clean)
+        word_count += n_words
+    return ", ".join(kept)
+
+
+def _build_domain_hotwords() -> str:
+    """
+    Sinh chuỗi hotwords động từ mock_store.db (và schema thanh toán) cho Contextual Biasing
+    của faster-whisper: chỉ gồm thực thể đóng (danh mục, thương hiệu, mã voucher, địa điểm,
+    biến thể kỹ thuật & dòng sản phẩm tiếng Anh phổ biến trong kho), giữ gọn < 120 từ.
+    """
+    terms: List[str] = []
+    db_path = Path(os.getenv("STORE_DB_PATH", str(DEFAULT_DB_PATH)))
+    if not db_path.is_absolute():
+        db_path = (PROJECT_ROOT / db_path).resolve()
+
+    loaded_from_db = False
+    if db_path.exists():
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                categories = [r[0] for r in conn.execute("SELECT DISTINCT category FROM products ORDER BY category;")]
+                brands = [r[0] for r in conn.execute("SELECT DISTINCT brand FROM products ORDER BY brand;")]
+                locations = [r[0] for r in conn.execute("SELECT DISTINCT location FROM products ORDER BY location;")]
+                vouchers = [r[0] for r in conn.execute("SELECT code FROM vouchers ORDER BY code;")]
+                terms.extend(brands)
+                terms.extend(categories)
+                terms.extend(vouchers)
+                terms.extend(locations)
+
+                # Trích động biến thể kỹ thuật (storage/switch) từ cột variants của DB
+                variant_vals: List[str] = []
+                for (raw_v,) in conn.execute("SELECT DISTINCT variants FROM products WHERE variants IS NOT NULL;"):
+                    try:
+                        parsed = json.loads(raw_v) if isinstance(raw_v, str) else {}
+                    except Exception:
+                        parsed = {}
+                    for k in ("storage", "switch"):
+                        for val in parsed.get(k, []) or []:
+                            variant_vals.append(str(val))
+                terms.extend(sorted(set(variant_vals)))
+
+                # Trích động tên dòng sản phẩm dạng CamelCase (vd: AirPods, iPhone...) có thật trong products.name
+                known_lower = {t.lower() for t in terms}
+                camel_counter: Counter[str] = Counter()
+                canonical_case: dict[str, str] = {}
+                for (name,) in conn.execute("SELECT name FROM products WHERE name IS NOT NULL;"):
+                    for tok in re.findall(r"\b[A-Za-z][A-Za-z0-9]{4,}\b", name):
+                        low = tok.lower()
+                        if low in known_lower:
+                            continue
+                        is_camel = any(ch.islower() for ch in tok) and any(ch.isupper() for ch in tok[1:])
+                        if is_camel and "shop" not in low and "store" not in low:
+                            camel_counter[low] += 1
+                            canonical_case[low] = tok
+                for low, cnt in camel_counter.most_common(6):
+                    if cnt >= 4:
+                        terms.append(canonical_case[low])
+                loaded_from_db = True
+            finally:
+                conn.close()
+        except Exception:
+            loaded_from_db = False
+
+    if not loaded_from_db:
+        catalog_path = Path(os.getenv("CATALOG_SUMMARY_PATH", str(DEFAULT_CATALOG_PATH)))
+        if not catalog_path.is_absolute():
+            catalog_path = (PROJECT_ROOT / catalog_path).resolve()
+        if catalog_path.exists():
+            try:
+                data = json.loads(catalog_path.read_text(encoding="utf-8"))
+                terms.extend(data.get("brands", []))
+                terms.extend(data.get("categories", []))
+                terms.extend(v["code"] for v in data.get("vouchers", []) if "code" in v)
+                terms.extend(data.get("locations", []))
+            except Exception:
+                pass
+
+    # Bổ sung phương thức thanh toán đóng từ schema PrepareCheckoutArgs (COD, ShopeePay, Card)
+    payment_field = PrepareCheckoutArgs.model_fields.get("payment_method")
+    if payment_field is not None:
+        terms.extend(str(v) for v in get_args(payment_field.annotation))
+
+    return _dedupe_terms(terms, max_words=120)
 
 
 def _resolve_ffmpeg_exe() -> str:
@@ -175,7 +260,7 @@ class VoiceASRService:
             beam_size if beam_size is not None else os.getenv("ASR_BEAM_SIZE", "1")
         )
         self.language = os.getenv("ASR_LANGUAGE", "vi")
-        self.initial_prompt = _build_domain_initial_prompt()
+        self.hotwords = _build_domain_hotwords()
         self._model: Any = None
         self._model_lock = threading.Lock()
         self._normalizer = get_normalizer()
@@ -213,7 +298,8 @@ class VoiceASRService:
                 "min_silence_duration_ms": 300,
                 "speech_pad_ms": 200,
             },
-            initial_prompt=self.initial_prompt,
+            initial_prompt=None,
+            hotwords=self.hotwords or None,
             condition_on_previous_text=False,
         )
         segments = list(segments_iter)

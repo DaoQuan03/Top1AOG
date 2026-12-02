@@ -24,12 +24,20 @@ def _strip_accents(text: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).replace("đ", "d").replace("Đ", "D")
 
 
+_FTS_STOPWORDS = {
+    "co", "gia", "cac", "cai", "chiec", "doi", "cho", "minh", "to", "ho",
+    "duoi", "tren", "tam", "khoang", "den",
+}
+
+
 def _tokenize_fts_query(keyword: str, operator: str = "AND") -> str:
-    """Chuyển keyword tự do thành biểu thức FTS5 an toàn (tránh lỗi cú pháp dấu ngoặc/ký tự đặc biệt)."""
+    """Chuyển keyword tự do thành biểu thức FTS5 an toàn (lọc hư từ vô nghĩa, tránh lỗi cú pháp)."""
     tokens = re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword.strip())
     if not tokens:
         return ""
-    return f" {operator} ".join(f'"{tok}"*' for tok in tokens)
+    filtered = [tok for tok in tokens if _strip_accents(tok.lower()) not in _FTS_STOPWORDS]
+    use_tokens = filtered if filtered else tokens
+    return f" {operator} ".join(f'"{tok}"*' for tok in use_tokens)
 
 
 _GENERIC_SEARCH_TOKENS = {
@@ -160,26 +168,118 @@ def _suggest_brands(
     return [b for b, _ in ranked[:top_k]]
 
 
+def _resolve_canonical_category(
+    conn: sqlite3.Connection,
+    raw_category: str,
+    score_cutoff: float = 82.0,
+) -> Tuple[str, bool]:
+    """
+    Ánh xạ category không dấu + RapidFuzz có khóa ngưỡng chặt (score_cutoff=82) về đúng 1 trong 5 danh mục kho.
+    Trả về (canonical_value, matched). Nếu dưới ngưỡng (hàng ngoài kho như 'laptop', 'tủ lạnh') giữ nguyên chuỗi gốc.
+    """
+    cleaned = " ".join(raw_category.strip().split())
+    if not cleaned:
+        return cleaned, False
+    cats = [r["category"] for r in conn.execute("SELECT DISTINCT category FROM products ORDER BY category;").fetchall()]
+    norm_map = {_strip_accents(c).lower(): c for c in cats}
+    norm_in = _strip_accents(cleaned).lower()
+
+    if norm_in in norm_map:
+        return norm_map[norm_in], True
+
+    # Khớp theo cụm từ nguyên vẹn (vd: 'giay' -> 'Giày sneaker', 'ban phim co' -> 'Bàn phím')
+    if len(norm_in) >= 4:
+        in_words = set(norm_in.split())
+        for norm_cat, orig_cat in norm_map.items():
+            cat_words = set(norm_cat.split())
+            if norm_in in cat_words or norm_cat in norm_in:
+                return orig_cat, True
+            if len(cat_words) >= 2 and cat_words.issubset(in_words):
+                return orig_cat, True
+
+        match = process.extractOne(
+            norm_in,
+            list(norm_map.keys()),
+            scorer=fuzz.WRatio,
+            score_cutoff=score_cutoff,
+        )
+        if match:
+            return norm_map[match[0]], True
+
+    return cleaned, False
+
+
+def _resolve_canonical_location(
+    conn: sqlite3.Connection,
+    raw_location: str,
+    score_cutoff: float = 82.0,
+) -> Tuple[str, bool]:
+    """Ánh xạ location không dấu + RapidFuzz có khóa ngưỡng chặt (score_cutoff=82) về khu vực trong kho."""
+    cleaned = " ".join(raw_location.strip().split())
+    if not cleaned:
+        return cleaned, False
+    locs = [r["location"] for r in conn.execute("SELECT DISTINCT location FROM products ORDER BY location;").fetchall()]
+    norm_map = {_strip_accents(loc).lower(): loc for loc in locs}
+    norm_in = _strip_accents(cleaned).lower()
+    norm_compact = re.sub(r"[^a-z0-9\s]", " ", norm_in).strip()
+
+    if norm_in in norm_map:
+        return norm_map[norm_in], True
+
+    # Chuẩn hóa viết tắt phổ biến của TP.HCM
+    if any(alias in norm_compact for alias in ("hcm", "ho chi minh", "sai gon")):
+        for orig_loc in locs:
+            if "hcm" in _strip_accents(orig_loc).lower():
+                return orig_loc, True
+
+    if len(norm_in) >= 4:
+        match = process.extractOne(
+            norm_in,
+            list(norm_map.keys()),
+            scorer=fuzz.WRatio,
+            score_cutoff=score_cutoff,
+        )
+        if match:
+            return norm_map[match[0]], True
+
+    return cleaned, False
+
+
 def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
-    """Thực thi Hybrid Search (SQLite FTS5 BM25 + lọc cứng + RapidFuzz suggestion)."""
+    """Thực thi Hybrid Search (SQLite FTS5 BM25 + lọc cứng không dấu + RapidFuzz suggestion)."""
     with db_session() as conn:
         ensure_fts_index(conn)
 
         where_clauses: List[str] = ["p.stock > 0"]
         params: List[Any] = []
-        use_fts = False
-        fts_query = _tokenize_fts_query(args.keyword) if args.keyword else ""
-
-        if fts_query:
-            use_fts = True
+        cat_matched = False
 
         if args.brand and args.brand.strip():
             where_clauses.append("LOWER(p.brand) = LOWER(?)")
             params.append(args.brand.strip())
 
+        # Nếu keyword có lặp lại chính tên brand đã lọc cứng ở trên, bỏ token brand ra khỏi FTS5
+        # để tránh keyword như "tủ lạnh Samsung" khớp nhầm toàn bộ sản phẩm Samsung khi chạy FTS.
+        effective_keyword = args.keyword or ""
+        if effective_keyword and args.brand and args.brand.strip():
+            brand_norm = _strip_accents(args.brand.strip().lower())
+            rem_tokens = [
+                tok for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", effective_keyword)
+                if _strip_accents(tok.lower()) != brand_norm
+            ]
+            effective_keyword = " ".join(rem_tokens)
+
+        fts_query = _tokenize_fts_query(effective_keyword) if effective_keyword else ""
+        use_fts = bool(fts_query)
+
         if args.category and args.category.strip():
-            where_clauses.append("LOWER(p.category) LIKE LOWER(?)")
-            params.append(f"%{args.category.strip()}%")
+            resolved_cat, cat_matched = _resolve_canonical_category(conn, args.category)
+            if cat_matched:
+                where_clauses.append("LOWER(p.category) = LOWER(?)")
+                params.append(resolved_cat)
+            else:
+                where_clauses.append("LOWER(p.category) LIKE LOWER(?)")
+                params.append(f"%{resolved_cat}%")
 
         if args.min_price is not None:
             where_clauses.append("p.price >= ?")
@@ -198,8 +298,13 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
             params.append(1 if args.is_mall else 0)
 
         if args.location and args.location.strip():
-            where_clauses.append("LOWER(p.location) LIKE LOWER(?)")
-            params.append(f"%{args.location.strip()}%")
+            resolved_loc, loc_matched = _resolve_canonical_location(conn, args.location)
+            if loc_matched:
+                where_clauses.append("LOWER(p.location) = LOWER(?)")
+                params.append(resolved_loc)
+            else:
+                where_clauses.append("LOWER(p.location) LIKE LOWER(?)")
+                params.append(f"%{resolved_loc}%")
 
         sort_sql_map = {
             "price_asc": "p.price ASC, p.rating DESC",
@@ -218,11 +323,11 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
                 ORDER BY {order_by}
                 LIMIT ?
             """
-            # Ưu tiên khớp chặt AND trước để tăng độ chính xác; chỉ fallback OR nếu không chứa từ lỗi tên hãng
-            fts_and = _tokenize_fts_query(args.keyword or "", operator="AND")
+            # Ưu tiên khớp chặt AND trước; chỉ fallback OR khi đã khóa trong 1 danh mục kho hợp lệ (tránh lọt hàng ngoài kho)
+            fts_and = _tokenize_fts_query(effective_keyword, operator="AND")
             rows = conn.execute(sql, [fts_and, *params, max(args.limit * 5, 50)]).fetchall()
-            if not rows and (args.brand or not _has_typo_brand_token(conn, args.keyword)):
-                fts_or = _tokenize_fts_query(args.keyword or "", operator="OR")
+            if not rows and cat_matched and not _has_typo_brand_token(conn, effective_keyword):
+                fts_or = _tokenize_fts_query(effective_keyword, operator="OR")
                 if fts_or and fts_or != fts_and:
                     rows = conn.execute(sql, [fts_or, *params, max(args.limit * 5, 50)]).fetchall()
         else:
