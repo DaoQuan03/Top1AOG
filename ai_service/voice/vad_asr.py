@@ -240,6 +240,58 @@ def _resolve_model_identifier(raw_name: str) -> str:
     return raw_name
 
 
+def _condition_audio_for_asr(samples: np.ndarray, sample_rate: int = 16000) -> np.ndarray:
+    """
+    Tiền xử lý tín hiệu âm thanh chuẩn phòng thu (< 1 ms, thuần NumPy):
+    1. Khử DC offset (độ lệch điện áp micro).
+    2. Lọc thông cao mượt (50–90 Hz) bằng FFT để cắt ù quạt laptop / nhiễu điện 50Hz, giữ trọn giọng nói (90–7500 Hz).
+    3. Cân bằng âm lượng theo RMS các khung tiếng nói chủ động (target = 0.085 ≈ -21 dBFS) — tránh bị 1 tiếng
+       click chuột làm hỏng chuẩn hóa đỉnh sóng, kèm giới hạn mềm (soft-knee limiter > 0.85) chống vỡ đỉnh sóng.
+    """
+    x = samples.astype(np.float32, copy=True)
+    if x.size == 0:
+        return x
+
+    # 1. Khử DC offset
+    x -= float(np.mean(x))
+
+    # 2. Lọc thông cao phổ mượt (50 Hz -> 0.0, 90 Hz -> 1.0)
+    if x.size >= 512:
+        spec = np.fft.rfft(x)
+        freqs = np.fft.rfftfreq(x.size, d=1.0 / sample_rate)
+        gain_curve = np.ones_like(freqs, dtype=np.float32)
+        gain_curve[freqs <= 50.0] = 0.0
+        trans = (freqs > 50.0) & (freqs < 90.0)
+        gain_curve[trans] = 0.5 * (1.0 - np.cos(np.pi * (freqs[trans] - 50.0) / 40.0))
+        x = np.fft.irfft(spec * gain_curve, n=x.size).astype(np.float32)
+
+    # 3. Chuẩn hóa RMS theo các khung giọng nói chủ động (khung 20 ms = 320 mẫu)
+    frame_len = max(160, int(sample_rate * 0.02))
+    n_frames = x.size // frame_len
+    if n_frames >= 3:
+        framed = x[: n_frames * frame_len].reshape(n_frames, frame_len)
+        frame_rms = np.sqrt(np.mean(framed ** 2, axis=1))
+        p90 = float(np.percentile(frame_rms, 90))
+        active = frame_rms[frame_rms >= max(0.004, p90 * 0.25)]
+        speech_rms = float(np.median(active)) if active.size > 0 else float(np.sqrt(np.mean(x ** 2)))
+    else:
+        speech_rms = float(np.sqrt(np.mean(x ** 2)))
+
+    if speech_rms >= 0.004:
+        target_rms = 0.085
+        scale = min(10.0, max(0.5, target_rms / speech_rms))
+        x = x * np.float32(scale)
+
+    # 4. Soft-knee limiter cho đỉnh vượt 0.85 (giữ tuyến tính 100% dưới 0.85, không cắt phẳng waveform)
+    over = np.abs(x) > 0.85
+    if np.any(over):
+        sign = np.sign(x[over])
+        excess = (np.abs(x[over]) - 0.85) / 0.15
+        x[over] = sign * (0.85 + 0.14 * np.tanh(excess))
+
+    return np.clip(x, -1.0, 1.0).astype(np.float32)
+
+
 class VoiceASRService:
     """Dịch vụ VAD + ASR + Normalizer dùng faster-whisper (CTranslate2), tự động GPU/CPU."""
 
@@ -323,14 +375,13 @@ class VoiceASRService:
 
         model = self._get_model()
 
-        # Chống vỡ đỉnh sóng (Audio Clipping): chỉ nâng nhẹ các clip quá nhỏ (peak < 0.25) lên mức an toàn 0.5 (-6 dBFS)
-        peak = float(np.max(np.abs(samples)))
-        if 0.008 < peak < 0.25:
-            samples = np.clip(samples * (0.5 / peak), -1.0, 1.0).astype(np.float32)
+        # Tiền xử lý tín hiệu sạch: khử DC offset, lọc thông cao 50–90Hz (cắt ù quạt laptop),
+        # cân bằng RMS theo khung giọng nói chủ động (~-21 dBFS) & soft-knee limiter chống clipping.
+        samples = _condition_audio_for_asr(samples, sample_rate=16000)
 
-        # Đệm 0.25s khoảng lặng sạch ở đầu & cuối để tránh cắt cụt âm tiết đầu ("tìm", "hủy") và âm cuối
+        # Đệm 0.25s khoảng lặng sạch ở đầu & cuối để tránh cắt cụt âm tiết đầu ("tìm", "hủy", "thanh") và âm cuối
         pad_samples = np.zeros(int(16000 * 0.25), dtype=np.float32)
-        padded_samples = np.concatenate([pad_samples, samples.astype(np.float32), pad_samples])
+        padded_samples = np.concatenate([pad_samples, samples, pad_samples])
 
         def _run_whisper(use_vad: bool) -> List[Any]:
             kwargs: dict[str, Any] = {

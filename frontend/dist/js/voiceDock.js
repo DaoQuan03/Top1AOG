@@ -9,7 +9,7 @@
 
 import { sendVoiceCommand } from "./apiClient.js";
 
-function downsampleTo16k(float32Samples, inputSampleRate, targetRate = 16000) {
+function downsampleTo16kFallback(float32Samples, inputSampleRate, targetRate = 16000) {
   if (!float32Samples.length) return new Float32Array(0);
   if (inputSampleRate === targetRate) return float32Samples;
   const ratio = inputSampleRate / targetRate;
@@ -30,6 +30,47 @@ function downsampleTo16k(float32Samples, inputSampleRate, targetRate = 16000) {
     offsetBuffer = nextOffsetBuffer;
   }
   return out;
+}
+
+async function conditionAndResampleTo16k(float32Samples, inputSampleRate, targetRate = 16000) {
+  if (!float32Samples.length) return new Float32Array(0);
+  // Cắt bỏ nhẹ 40ms cuối (tiếng click chuột lúc bấm nút Dừng) nếu bản ghi đủ dài (> 0.6s)
+  let trimmed = float32Samples;
+  const tailCut = Math.floor(inputSampleRate * 0.04);
+  if (trimmed.length > inputSampleRate * 0.6 && tailCut > 0) {
+    trimmed = trimmed.subarray(0, trimmed.length - tailCut);
+  }
+
+  const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OfflineCtx) {
+    return downsampleTo16kFallback(trimmed, inputSampleRate, targetRate);
+  }
+  try {
+    const durationSec = trimmed.length / inputSampleRate;
+    const targetLen = Math.max(1, Math.ceil(durationSec * targetRate));
+    const offline = new OfflineCtx(1, targetLen, targetRate);
+    const srcBuf = offline.createBuffer(1, trimmed.length, inputSampleRate);
+    srcBuf.copyToChannel(trimmed, 0);
+
+    const src = offline.createBufferSource();
+    src.buffer = srcBuf;
+
+    // Lọc thông cao 85 Hz bằng BiquadFilter gốc của trình duyệt: loại bỏ ù quạt laptop / DC offset,
+    // đồng thời dùng bộ resample sinc chống răng cưa (anti-aliasing) để giữ trọn phụ âm tiếng Việt.
+    const hp = offline.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 85;
+    hp.Q.value = 0.707;
+
+    src.connect(hp);
+    hp.connect(offline.destination);
+    src.start(0);
+
+    const rendered = await offline.startRendering();
+    return rendered.getChannelData(0);
+  } catch {
+    return downsampleTo16kFallback(trimmed, inputSampleRate, targetRate);
+  }
 }
 
 function encodeWav16kMono(samples, sampleRate = 16000) {
@@ -108,6 +149,7 @@ export class VoiceDockView {
     this.mediaRecorder = null;
     this.audioChunks = [];
     this._stopRecorder = null;
+    this.lastRecordedUrl = null;
     this.currentAudio = null;
     this.lastReply = "";
     this.clarifyData = null;
@@ -281,15 +323,17 @@ export class VoiceDockView {
             merged.set(chunk, offset);
             offset += chunk.length;
           }
-          const resampled = downsampleTo16k(merged, sampleRate, 16000);
+          const resampled = await conditionAndResampleTo16k(merged, sampleRate, 16000);
           const wavBlob = encodeWav16kMono(resampled, 16000);
+          if (this.lastRecordedUrl) URL.revokeObjectURL(this.lastRecordedUrl);
+          this.lastRecordedUrl = URL.createObjectURL(wavBlob);
 
           if (maxPeakSeen < 0.01) {
             this.onError("Tín hiệu micro rất nhỏ (gần như im lặng). Hãy kiểm tra thiết bị micro mặc định trong trình duyệt.");
           }
           await this._dispatchCommand(
             { audioBlob: wavBlob, filename: "mic_recording.wav" },
-            `Đang gửi âm thanh WAV 16kHz (${(wavBlob.size / 1024).toFixed(1)} KB) qua Whisper GPU...`
+            `Đang gửi âm thanh WAV 16kHz sạch (${(wavBlob.size / 1024).toFixed(1)} KB) qua ASR...`
           );
         };
         return;
@@ -454,6 +498,14 @@ export class VoiceDockView {
                 'Xin chào! Bấm nút <strong class="text-cyan-300">Nói</strong> để ra lệnh bằng micro, hoặc bấm nhanh <strong class="text-amber-300">4 nút giọng mẫu WAV</strong> bên dưới để trải nghiệm trọn luồng Agent Harness.'
               }
             </p>
+            ${
+              this.lastRecordedUrl && !isRec
+                ? `<div class="mt-2 flex items-center gap-2">
+                     <span class="text-[11px] text-slate-400 shrink-0">Nghe lại bản thu mic:</span>
+                     <audio controls src="${this.lastRecordedUrl}" class="h-7 w-full max-w-[260px] opacity-90"></audio>
+                   </div>`
+                : ""
+            }
             ${clarifyHtml}
           </div>
         </div>
