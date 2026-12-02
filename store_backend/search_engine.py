@@ -232,14 +232,20 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
     if "shopeepay" not in updated.lower():
         tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[0-9A-Za-zÀ-ỹ]+", updated)]
         target_key = _vn_phonetic_key("ShopeePay")  # "sopipay"
+        # Ưu tiên thay trọn cụm 3 từ (vd: 'shop bi bạch', 'sốc bi bay') trước khi rơi về 2 từ ('bi bay') để không để thừa từ rác
+        _sp_skip_first = {"bang", "qua", "voi", "la", "toan", "mua", "tra", "dung", "chon", "cua", "cho"}
         best_sp = None
         for n in (3, 2):
             for i in range(len(tokens) - n + 1):
                 sl = tokens[i : i + n]
+                if _strip_accents(sl[0][0].lower()) in _sp_skip_first:
+                    continue
                 raw_span = updated[sl[0][1] : sl[-1][2]]
                 score = float(fuzz.ratio(_vn_phonetic_key(raw_span), target_key))
                 if score >= 78.0 and (best_sp is None or score > best_sp[0]):
                     best_sp = (score, sl[0][1], sl[-1][2], raw_span)
+            if best_sp is not None:
+                break
         if best_sp is not None:
             _, st, en, raw_sp = best_sp
             updated = updated[:st] + "ShopeePay" + updated[en:]
