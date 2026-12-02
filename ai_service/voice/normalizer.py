@@ -121,6 +121,14 @@ class VoiceTextNormalizer:
 
             result = self._order_pattern.sub(_order_repl, result)
 
+        # Bước 1b: Quy tắc ngữ âm tổng quát cho mã đơn bị Whisper nghe 'ORG' thay vì 'ORD' (vd: ORG308 -> ORD308)
+        def _org_repl(m: re.Match[str]) -> str:
+            target = f"ORD{m.group(1)}"
+            applied.append(f"{m.group(0)} -> {target}")
+            return target
+
+        result = re.sub(r"(?i)(?<!\w)ORG\s*(\d{3})(?!\w)", _org_repl, result)
+
         # Bước 2: Cụm cố định (voucher, địa điểm, size, dung lượng, sao, số thứ tự)
         for pattern, dst in self._phrase_rules:
             def _phrase_repl(m: re.Match[str], target: str = dst) -> str:
@@ -178,7 +186,19 @@ class VoiceTextNormalizer:
 
             result = self._price_pattern.sub(_price_repl, result)
 
-        # Bước 5b: Đổi dấu phẩy thập phân trong số sao (vd: '4,5 sao' -> '4.5 sao')
+        # Bước 5b: Đơn vị tiền tiếng lóng viết tắt '4L' / '5L' trong ngữ cảnh giá (không đụng 'size L')
+        def _lit_abbr_repl(m: re.Match[str]) -> str:
+            val_int = int(m.group(2)) * 100000
+            applied.append(f"{m.group(2)}L -> {val_int}")
+            return f"{m.group(1)} {val_int}"
+
+        result = re.sub(
+            r"(?i)\b(dưới|tầm|khoảng|trên|giá|từ|đến|tới)\s+(\d{1,2})\s*L\b",
+            _lit_abbr_repl,
+            result,
+        )
+
+        # Bước 5c: Đổi dấu phẩy thập phân trong số sao (vd: '4,5 sao' -> '4.5 sao')
         def _rating_repl(m: re.Match[str]) -> str:
             target = f"{m.group(1)}.{m.group(2)} sao"
             applied.append(f"{m.group(0)} -> {target}")

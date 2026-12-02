@@ -1,5 +1,6 @@
 """Vòng lặp hữu hạn: LLM -> Validator -> Guardrail -> Store -> UI."""
 import json
+import re
 import time
 from datetime import datetime, timezone
 
@@ -111,10 +112,27 @@ class Harness:
             return await clarify(pending.summary_text, pending.tool_call)
 
         await log("CONTEXT", "session_loaded")
+
+        # Thoát sớm (Early Exit -> clarify): người dùng gọi theo thứ tự ("số 1", "đôi số 2", "cái kia")
+        # để xem chi tiết / thêm giỏ khi danh sách đang xem (last_viewed_products) còn rỗng.
+        t_low = text.strip().lower()
+        has_ordinal_ref = bool(re.search(r"\b(?:số|thứ)\s*[1-9]\b|\bcái kia\b|\bmón lúc nãy\b", t_low))
+        is_item_action = any(
+            k in t_low
+            for k in (
+                "giỏ", "review", "chi tiết", "đánh giá", "thông tin", "thêm", "bỏ", "mở",
+                "mua", "lấy", "coi", "đọc", "xem", "chốt", "nhận xét", "bình luận", "thông số", "mô tả",
+            )
+        )
+        is_search_intent = any(k in t_low for k in ("tìm", "kiếm", "lọc", "sắp xếp"))
+        if not state.last_viewed_products and has_ordinal_ref and is_item_action and not is_search_intent:
+            return await clarify("Bạn chưa tìm sản phẩm nào trước đó, bạn muốn mình tìm sản phẩm gì trước nhé?")
+
         messages = [{"role": "system", "content": render_prompt(
             "agent_system", tools=load_tools(), state=self.states.context(state),
         )}, *state.history, {"role": "user", "content": text}]
 
+        seen_empty_searches = set()
         for attempt in range(self.policy["max_steps"]):
             raw = None
             try:
@@ -148,13 +166,16 @@ class Harness:
                 result = await self.store.call(call.name, call.arguments, session_id)
                 await log("TOOL_EXEC", call.name)
                 if call.name == "search_products" and not result.items and result.suggested_brands:
-                    feedback = {"suggested_brands": result.suggested_brands, "hint": result.hint}
-                    messages.extend([
-                        {"role": "assistant", "content": json.dumps(call.model_dump(), ensure_ascii=False)},
-                        {"role": "user", "content": render_prompt("self_correction", feedback=feedback)},
-                    ])
-                    await log("SELF_CORRECTION", "suggested_brands", "warning")
-                    continue
+                    search_sig = json.dumps(call.arguments, sort_keys=True, ensure_ascii=False)
+                    if search_sig not in seen_empty_searches:
+                        seen_empty_searches.add(search_sig)
+                        feedback = {"suggested_brands": result.suggested_brands, "hint": result.hint}
+                        messages.extend([
+                            {"role": "assistant", "content": json.dumps(call.model_dump(), ensure_ascii=False)},
+                            {"role": "user", "content": render_prompt("self_correction", feedback=feedback)},
+                        ])
+                        await log("SELF_CORRECTION", "suggested_brands", "warning")
+                        continue
                 self.states.update(state, call.name, result)
                 if call.name == "manage_cart" and result.status == "missing_variants":
                     return await clarify(response_text("missing_variants", fields=result.missing_variants,

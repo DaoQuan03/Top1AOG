@@ -218,16 +218,24 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
         suggested_brands: List[str] = []
         hint: Optional[str] = None
         if not final_items:
-            suggested_brands = _suggest_brands(conn, args.brand, args.keyword, top_k=3)
+            canonical_lower = {
+                r["brand"].strip().lower()
+                for r in conn.execute("SELECT DISTINCT brand FROM products;").fetchall()
+            }
+            brand_is_known = bool(args.brand and args.brand.strip().lower() in canonical_lower)
+            # Chỉ sinh suggested_brands khi tên hãng KHÔNG có trong DB (tránh vòng lặp giả khi chỉ hết hàng/sai tầm giá)
+            if (args.brand and not brand_is_known) or (not args.brand and not args.category):
+                suggested_brands = _suggest_brands(conn, args.brand, args.keyword, top_k=3)
+
             if suggested_brands:
                 queried = args.brand or args.keyword or ""
                 hint = (
                     f"Không tìm thấy sản phẩm khớp với '{queried}'. "
                     f"Gợi ý các thương hiệu gần giống trong kho: {', '.join(suggested_brands)}. "
-                    "Hãy thử gọi lại search_products với tên hãng gợi ý hoặc nới lỏng bộ lọc giá."
+                    "Hãy thử gọi lại search_products với tên hãng gợi ý."
                 )
             else:
-                hint = "Không tìm thấy sản phẩm phù hợp với bộ lọc hiện tại. Hãy thử nới lỏng khoảng giá hoặc bỏ bớt điều kiện lọc."
+                hint = "Không tìm thấy sản phẩm phù hợp với bộ lọc hiện tại. Hãy thử nới lỏng khoảng giá hoặc khu vực."
 
         return SearchProductsResponse(
             items=final_items,
