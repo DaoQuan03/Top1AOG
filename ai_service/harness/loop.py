@@ -167,17 +167,34 @@ class Harness:
 
                 result = await self.store.call(call.name, call.arguments, session_id)
                 await log("TOOL_EXEC", call.name)
-                if call.name == "search_products" and not result.items and result.suggested_brands:
-                    search_sig = json.dumps(call.arguments, sort_keys=True, ensure_ascii=False)
-                    if search_sig not in seen_empty_searches:
-                        seen_empty_searches.add(search_sig)
-                        feedback = {"suggested_brands": result.suggested_brands, "hint": result.hint}
-                        messages.extend([
-                            {"role": "assistant", "content": json.dumps(call.model_dump(), ensure_ascii=False)},
-                            {"role": "user", "content": render_prompt("self_correction", feedback=feedback)},
-                        ])
-                        await log("SELF_CORRECTION", "suggested_brands", "warning")
-                        continue
+                if call.name == "search_products" and not result.items:
+                    suggested = list(result.suggested_brands or [])
+                    hint_msg = result.hint
+                    # Cầu nối LLM <-> Search: nếu LLM lỡ cắt rơi cụm tên hãng bị ASR đọc lệch (vd: 'lô di tích')
+                    # khỏi arguments khiến Store trả suggested_brands=[], dò lại trực tiếp trên câu nói gốc `text`.
+                    if not suggested:
+                        try:
+                            from store_backend.search_engine import suggest_brands_for_text
+
+                            suggested = suggest_brands_for_text(text, exclude_brand=call.arguments.get("brand"), top_k=3)
+                            if suggested:
+                                hint_msg = (
+                                    f"Gợi ý các thương hiệu gần giống với câu nói của người dùng trong kho: {', '.join(suggested)}. "
+                                    "Hãy gọi lại search_products với tham số brand là tên hãng gợi ý (không giữ keyword bị lỗi phiên âm)."
+                                )
+                        except Exception:
+                            suggested = []
+                    if suggested:
+                        search_sig = json.dumps(call.arguments, sort_keys=True, ensure_ascii=False)
+                        if search_sig not in seen_empty_searches:
+                            seen_empty_searches.add(search_sig)
+                            feedback = {"suggested_brands": suggested, "hint": hint_msg}
+                            messages.extend([
+                                {"role": "assistant", "content": json.dumps(call.model_dump(), ensure_ascii=False)},
+                                {"role": "user", "content": render_prompt("self_correction", feedback=feedback)},
+                            ])
+                            await log("SELF_CORRECTION", f"suggested_brands: {suggested}", "warning")
+                            continue
                 self.states.update(state, call.name, result)
                 if call.name == "manage_cart" and result.status == "missing_variants":
                     return await clarify(response_text("missing_variants", fields=result.missing_variants,

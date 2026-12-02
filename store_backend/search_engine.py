@@ -199,6 +199,26 @@ def _suggest_brands(
     return [b for b, _ in ranked[:top_k]]
 
 
+def suggest_brands_for_text(text: str, *, exclude_brand: Optional[str] = None, top_k: int = 3) -> List[str]:
+    """
+    Gợi ý thương hiệu gần âm trực tiếp từ câu nói gốc của người dùng (dùng làm cầu nối SELF_CORRECTION
+    khi LLM cắt rơi cụm tên hãng bị ASR đọc lệch, vd: 'hàng lô di tích' -> ['Logitech']).
+    """
+    if not text or not text.strip():
+        return []
+    try:
+        with db_session() as conn:
+            canonical_lower = {
+                r["brand"].strip().lower()
+                for r in conn.execute("SELECT DISTINCT brand FROM products;").fetchall()
+            }
+            if exclude_brand and exclude_brand.strip().lower() in canonical_lower:
+                return []
+            return _suggest_brands(conn, None, text, top_k=top_k)
+    except Exception:
+        return []
+
+
 def _resolve_canonical_category(
     conn: sqlite3.Connection,
     raw_category: str,
