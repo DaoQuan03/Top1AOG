@@ -77,26 +77,31 @@ class VoiceTTSService:
         if cache_file.exists() and cache_file.stat().st_size > 256:
             return cache_file.read_bytes()
 
+        timeout_sec = float(os.getenv("TTS_TIMEOUT_SECONDS", "4.0"))
         last_err: Optional[Exception] = None
-        for attempt in range(1, 4):
+        for attempt in range(1, 3):
             try:
-                cur_rate = use_rate if attempt <= 2 else "+0%"
+                cur_rate = use_rate if attempt == 1 else "+0%"
                 communicate = edge_tts.Communicate(text=clean_text, voice=use_voice, rate=cur_rate)
-                chunks: list[bytes] = []
-                async for chunk in communicate.stream():
-                    if chunk["type"] == "audio":
-                        chunks.append(chunk["data"])
-                audio_bytes = b"".join(chunks)
+
+                async def _collect() -> bytes:
+                    chunks: list[bytes] = []
+                    async for chunk in communicate.stream():
+                        if chunk["type"] == "audio":
+                            chunks.append(chunk["data"])
+                    return b"".join(chunks)
+
+                audio_bytes = await asyncio.wait_for(_collect(), timeout=timeout_sec)
                 if not audio_bytes:
                     raise RuntimeError("Edge-TTS trả về luồng audio rỗng.")
                 cache_file.write_bytes(audio_bytes)
                 return audio_bytes
             except Exception as exc:
                 last_err = exc
-                if attempt < 3:
-                    await asyncio.sleep(0.8 * attempt)
+                if attempt < 2:
+                    await asyncio.sleep(0.3)
 
-        raise RuntimeError(f"Tổng hợp TTS thất bại sau 3 lần thử: {last_err}")
+        raise RuntimeError(f"Tổng hợp TTS thất bại sau 2 lần thử: {last_err}")
 
     def synthesize(
         self,

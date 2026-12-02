@@ -203,12 +203,13 @@ export class VoiceDockView {
     }
 
     try {
-      // Tắt noiseSuppression & echoCancellation của WebRTC để không làm bóp méo thanh điệu tiếng Việt
+      // Tắt toàn bộ DSP WebRTC (echoCancellation, noiseSuppression, autoGainControl) để thu raw PCM sạch,
+      // tránh nén méo 2 lần hoặc vỡ đỉnh sóng (clipping) phá thanh điệu tiếng Việt
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
           noiseSuppression: false,
-          autoGainControl: true,
+          autoGainControl: false,
           channelCount: 1,
         },
       });

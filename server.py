@@ -91,16 +91,30 @@ def _extract_variants_from_text(text: str, available_variants: Dict[str, List[st
 
 
 def _extract_product_index(text: str) -> Optional[int]:
-    m = re.search(r"(?:số|#|mẫu|đôi|cái|con)\s*(\d+)", text.lower())
+    t_norm = _strip_accents(text)
+    m = re.search(r"(?:so|thu|#|mau|doi|cai|con|san pham)\s*(\d+)", t_norm)
     if m:
         idx = int(m.group(1))
         if idx >= 1:
             return idx
+    word_ordinals = (
+        ("dau tien", 1),
+        ("thu nhat", 1),
+        ("thu hai", 2),
+        ("thu ba", 3),
+        ("thu tu", 4),
+        ("thu nam", 5),
+        ("cuoi cung", -1),
+    )
+    for phrase, val in word_ordinals:
+        if phrase in t_norm:
+            return val
     return None
 
 
 def _parse_search_filters(text: str) -> Dict[str, Any]:
     t_lower = text.lower()
+    t_norm = _strip_accents(t_lower)
     brand: Optional[str] = None
     for b in KNOWN_BRANDS:
         if re.search(rf"(?i)(?<!\w){re.escape(b)}(?!\w)", text):
@@ -109,9 +123,11 @@ def _parse_search_filters(text: str) -> Dict[str, Any]:
 
     category: Optional[str] = None
     for cat_name, kws in KNOWN_CATEGORIES:
-        if any(kw in t_lower for kw in kws):
+        if any(kw in t_lower or _strip_accents(kw) in t_norm for kw in kws):
             category = cat_name
             break
+    if category is None and "phim" in t_norm:
+        category = "Bàn phím"
 
     max_price: Optional[int] = None
     min_price: Optional[int] = None
@@ -150,7 +166,8 @@ def _parse_search_filters(text: str) -> Dict[str, Any]:
     elif "đánh giá cao" in t_lower:
         sort_by = "rating_desc"
 
-    keyword = category or brand or text
+    # Khi chưa nhận diện được brand rõ ràng, giữ nguyên `text` làm keyword để search_engine phát hiện lỗi tên hãng (vd: 'nuôi di tích' -> Logitech)
+    keyword = (category or brand or text) if brand else text
     return {
         "keyword": keyword,
         "brand": brand,
@@ -501,14 +518,25 @@ def run_agent_turn(
             "refresh_orders": False,
         }
 
-    # Check 4: Add to cart (and CLARIFY when missing variants)
-    if any(k in t_low for k in ("vào giỏ", "bỏ giỏ", "thêm đôi", "thêm áo", "thêm tai nghe", "thêm bàn phím", "thêm điện thoại", "bỏ đôi")):
+    # Check 4: Add to cart (and CLARIFY when missing variants) — so khớp không dấu để chịu lỗi ASR ('vào gió hàng')
+    t_noacc = _strip_accents(t_low)
+    if any(
+        k in t_noacc
+        for k in (
+            "vao gio", "bo gio", "them san pham", "them mon", "them cai",
+            "them doi", "them ao", "them tai nghe", "them ban phim", "them dien thoai", "bo doi",
+        )
+    ):
         idx = _extract_product_index(normalized_text)
         target_prod: Optional[ProductItem] = None
         last_viewed: List[ProductItem] = state.get("last_viewed_products", [])
 
-        if idx is not None and 1 <= idx <= len(last_viewed):
+        if idx == -1 and last_viewed:
+            target_prod = last_viewed[-1]
+        elif idx is not None and 1 <= idx <= len(last_viewed):
             target_prod = last_viewed[idx - 1]
+        elif last_viewed and any(k in t_noacc for k in ("san pham nay", "cai nay", "mon nay")):
+            target_prod = last_viewed[0]
         else:
             # Nếu chưa search trước đó, tìm nhanh theo từ khóa/hãng trong câu
             filt = _parse_search_filters(normalized_text)
@@ -788,22 +816,23 @@ def api_agent_voice(
 
     turn = run_agent_turn(resolved_session_id, raw_text, normalized_text, asr_info)
 
-    # Tổng hợp giọng nói phản hồi bằng Edge-TTS thật (có cache)
+    # Tổng hợp giọng nói phản hồi bằng Edge-TTS thật (có cache; tắt nếu TTS_ENABLED=0)
     audio_base64: Optional[str] = None
     tts_latency_ms = 0
-    try:
-        tts_res = synthesize_to_result(TTSRequest(text=turn["reply_text"]))
-        audio_base64 = tts_res.audio_base64
-        tts_latency_ms = tts_res.latency_ms
-    except Exception:
-        audio_base64 = None
+    if os.getenv("TTS_ENABLED", "1").strip() != "0":
+        try:
+            tts_res = synthesize_to_result(TTSRequest(text=turn["reply_text"]))
+            audio_base64 = tts_res.audio_base64
+            tts_latency_ms = tts_res.latency_ms
+        except Exception:
+            audio_base64 = None
 
     turn["harness_logs"].append(
         {
             "step": len(turn["harness_logs"]) + 1,
             "stage": "TTS",
             "status": "success" if audio_base64 else "warning",
-            "detail": f"Tổng hợp giọng nói Edge-TTS ({tts_latency_ms} ms)" if audio_base64 else "Bỏ qua TTS (mạng không khả dụng)",
+            "detail": f"Tổng hợp giọng nói Edge-TTS ({tts_latency_ms} ms)" if audio_base64 else "Bỏ qua TTS (mạng không khả dụng hoặc TTS_ENABLED=0)",
             "latency_ms": tts_latency_ms,
         }
     )
@@ -816,7 +845,7 @@ def api_agent_voice(
         if (turn.get("ui_payload") or {}).get("type") == "clarify"
         else "done"
     )
-    return {
+    response_payload = {
         "session_id": resolved_session_id,
         "status": derived_status,
         "expect_reply": turn.get("expect_reply", derived_status in ("clarify", "require_cancel_confirm")),
@@ -831,6 +860,36 @@ def api_agent_voice(
         "refresh_orders": turn["refresh_orders"],
         "total_latency_ms": total_latency_ms,
     }
+
+    # Ghi nhật ký chẩn đoán nhẹ cho từng lượt test thực tế trên web (bỏ qua audio_base64)
+    try:
+        trace_file = PROJECT_ROOT / "data" / "live_test_trace.jsonl"
+        trace_file.parent.mkdir(parents=True, exist_ok=True)
+        prods = (turn.get("ui_payload") or {}).get("products") or []
+        trace_entry = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "session_id": resolved_session_id,
+            "source": asr_info.get("source"),
+            "raw_text": asr_info.get("raw_text"),
+            "normalized_text": asr_info.get("normalized_text"),
+            "applied_normalizations": asr_info.get("applied_normalizations"),
+            "avg_logprob": asr_info.get("avg_logprob"),
+            "asr_latency_ms": asr_info.get("latency_ms"),
+            "tts_latency_ms": tts_latency_ms,
+            "total_latency_ms": total_latency_ms,
+            "status": derived_status,
+            "require_pin": turn["require_pin"],
+            "products_count": len(prods),
+            "top_products": [{"brand": p.get("brand"), "name": p.get("name"), "price": p.get("price")} for p in prods[:3]],
+            "harness_logs": turn["harness_logs"],
+            "reply_text": turn["reply_text"],
+        }
+        with trace_file.open("a", encoding="utf-8") as fp:
+            fp.write(json.dumps(trace_entry, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+    return response_payload
 
 
 # 3. Phục vụ 4 file giọng mẫu WAV tại /samples/*

@@ -45,21 +45,53 @@ _GENERIC_SEARCH_TOKENS = {
     "ban", "phim", "co", "chup", "chay", "bo", "the", "thao", "nam", "nu",
     "mau", "trang", "den", "xanh", "xam", "bac", "tim", "do", "hong", "size",
     "chinh", "hang", "mall", "gia", "re", "tot", "dep", "moi", "cu",
+    "kiem", "tim", "xem", "loc", "mua", "lay", "cac", "san", "pham", "cua",
+    "cho", "minh", "to", "mot", "hai", "ba", "duoi", "tren", "tu", "den",
+    "trieu", "nghin", "ngan", "dong", "khong", "nhe", "nha", "voi",
+    "giup", "ho", "cai", "chiec", "doi", "loai", "thuong", "hieu",
 }
 
 
+def _extract_brand_probe_ngrams(text: Optional[str]) -> List[str]:
+    """
+    Trích xuất ứng viên tên hãng dạng bỏ dấu viết liền theo n-gram (3 từ, 2 từ, 1 từ)
+    sau khi bỏ các từ khóa chung — giúp bắt tên hãng tiếng Anh đọc kiểu Việt
+    như 'lưu di tích' -> 'luuditich' (~Logitech), 'u ni cờ lô' -> 'unicolo' (~Uniqlo).
+    """
+    if not text or not text.strip():
+        return []
+    raw_tokens = re.findall(r"[0-9A-Za-zÀ-ỹ]+", text.strip())
+    kept = [
+        _strip_accents(t.lower())
+        for t in raw_tokens
+        if not t.isdigit() and len(t) >= 1 and _strip_accents(t.lower()) not in _GENERIC_SEARCH_TOKENS
+    ]
+    if not kept:
+        return []
+    probes: List[str] = []
+    # Ưu tiên cụm 3 từ và 2 từ liền nhau (viết liền không dấu) trước, rồi đến từ đơn >= 3 ký tự
+    for n in (3, 2):
+        for i in range(len(kept) - n + 1):
+            joined = "".join(kept[i : i + n])
+            if len(joined) >= 4:
+                probes.append(joined)
+    for tok in kept:
+        if len(tok) >= 3:
+            probes.append(tok)
+    return list(dict.fromkeys(probes))
+
+
 def _has_typo_brand_token(conn: sqlite3.Connection, keyword: Optional[str]) -> bool:
-    """Kiểm tra xem keyword có chứa từ lạ gần âm với tên hãng trong kho hay không (vd: 'giày nai')."""
+    """Kiểm tra xem keyword có chứa cụm gần âm với tên hãng trong kho hay không (vd: 'giày nai', 'lưu di tích')."""
     if not keyword or not keyword.strip():
         return False
     canonical = [r["brand"] for r in conn.execute("SELECT DISTINCT brand FROM products;").fetchall()]
-    canonical_lower = {b.strip().lower() for b in canonical}
-    for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword):
-        low = tok.strip().lower()
-        norm = _strip_accents(low)
-        if len(low) < 3 or norm in _GENERIC_SEARCH_TOKENS or low in canonical_lower:
+    canonical_lower = [b.strip().lower() for b in canonical]
+    canonical_set = set(canonical_lower)
+    for probe in _extract_brand_probe_ngrams(keyword):
+        if probe in canonical_set:
             continue
-        match = process.extractOne(low, canonical, scorer=fuzz.WRatio, processor=utils.default_process)
+        match = process.extractOne(probe, canonical_lower, scorer=fuzz.ratio)
         if match and match[1] >= 55.0:
             return True
     return False
@@ -143,25 +175,24 @@ def _suggest_brands(
     canonical_brands = [r["brand"] for r in rows]
     if not canonical_brands:
         return []
+    canonical_lower = [b.lower() for b in canonical_brands]
 
     probe_terms: List[str] = []
     if brand_query and brand_query.strip():
-        probe_terms.append(brand_query.strip())
+        bq_joined = "".join(_strip_accents(brand_query).lower().split())
+        if bq_joined:
+            probe_terms.append(bq_joined)
+        probe_terms.extend(_extract_brand_probe_ngrams(brand_query))
     if keyword and keyword.strip():
-        kw_tokens = [
-            t for t in re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword)
-            if len(t) >= 2 and _strip_accents(t.lower()) not in _GENERIC_SEARCH_TOKENS
-        ]
-        probe_terms.extend(kw_tokens)
-        if not probe_terms:
-            probe_terms.append(keyword.strip())
+        probe_terms.extend(_extract_brand_probe_ngrams(keyword))
+    probe_terms = list(dict.fromkeys(probe_terms))
 
     best_scores: Dict[str, float] = {}
     for term in probe_terms:
-        scorer = fuzz.ratio if len(term.strip()) <= 4 else fuzz.WRatio
-        matches = process.extract(term, canonical_brands, scorer=scorer, processor=utils.default_process, limit=top_k)
-        for cand_brand, score, _ in matches:
-            if score >= 45.0:
+        matches = process.extract(term, canonical_lower, scorer=fuzz.ratio, limit=top_k)
+        for _cand_low, score, idx in matches:
+            if score >= 55.0:
+                cand_brand = canonical_brands[idx]
                 best_scores[cand_brand] = max(best_scores.get(cand_brand, 0.0), float(score))
 
     ranked = sorted(best_scores.items(), key=lambda x: x[1], reverse=True)

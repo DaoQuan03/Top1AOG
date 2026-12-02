@@ -1,4 +1,6 @@
 """Các thao tác nhạy cảm phải được chặn bằng code, không dựa vào lời hứa của model."""
+import os
+
 from ai_service.llm.prompt_loader import load_policies, response_text
 from shared.schemas import GuardrailDecision, GuardrailDecisionType as Decision
 
@@ -7,11 +9,23 @@ class Guardrail:
     def __init__(self):
         self.policy = load_policies()
 
+    def _effective_min_avg_logprob(self) -> float:
+        override = os.getenv("ASR_MIN_AVG_LOGPROB", "").strip()
+        if override:
+            try:
+                return float(override)
+            except ValueError:
+                pass
+        model_env = (os.getenv("ASR_MODEL_NAME") or os.getenv("ASR_MODEL") or "").strip().lower()
+        if "phowhisper" in model_env:
+            return float(self.policy["asr"].get("phowhisper_min_avg_logprob", -0.25))
+        return float(self.policy["asr"]["min_avg_logprob"])
+
     def check_asr(self, asr):
         if asr is None:
             return True
         return (bool(asr.normalized_text.strip())
-                and asr.avg_logprob >= self.policy["asr"]["min_avg_logprob"]
+                and asr.avg_logprob >= self._effective_min_avg_logprob()
                 and asr.no_speech_prob < self.policy["asr"]["max_no_speech_prob"])
 
     def check(self, call, state, product=None):

@@ -30,6 +30,7 @@ from shared.schemas import ASRResult, PrepareCheckoutArgs
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_CATALOG_PATH = PROJECT_ROOT / "data_pipeline" / "catalog_summary.json"
 DEFAULT_DB_PATH = PROJECT_ROOT / "store_backend" / "mock_store.db"
+DEFAULT_LOCAL_PHOWHISPER_DIR = PROJECT_ROOT / "models" / "phowhisper-small-ct2-int8"
 
 
 def _load_env_file() -> None:
@@ -215,7 +216,7 @@ def decode_audio_bytes_to_16k_float(audio_bytes: bytes, sample_rate: int = 16000
 
 
 def _detect_auto_device_and_model() -> Tuple[str, str, str]:
-    """Tự chọn GPU CUDA (large-v3-turbo, float16) nếu khả dụng; fallback về CPU (small, int8)."""
+    """Tự chọn GPU CUDA nếu khả dụng; trên CPU ưu tiên PhoWhisper-small CT2 cục bộ nếu có, fallback 'small' int8."""
     try:
         import ctranslate2  # type: ignore
 
@@ -223,7 +224,20 @@ def _detect_auto_device_and_model() -> Tuple[str, str, str]:
             return "cuda", "large-v3-turbo", "float16"
     except Exception:
         pass
+    if (DEFAULT_LOCAL_PHOWHISPER_DIR / "model.bin").exists():
+        return "cpu", str(DEFAULT_LOCAL_PHOWHISPER_DIR), "int8"
     return "cpu", "small", "int8"
+
+
+def _resolve_model_identifier(raw_name: str) -> str:
+    """Nếu là đường dẫn thư mục cục bộ tương đối (vd: models/phowhisper-small-ct2-int8), chuẩn hóa theo PROJECT_ROOT."""
+    candidate = Path(raw_name)
+    if candidate.is_absolute():
+        return str(candidate)
+    rel = PROJECT_ROOT / candidate
+    if rel.exists():
+        return str(rel)
+    return raw_name
 
 
 class VoiceASRService:
@@ -247,13 +261,13 @@ class VoiceASRService:
         else:
             self.device = env_device
 
-        env_model = os.getenv("ASR_MODEL_NAME", "auto").strip()
+        env_model = (os.getenv("ASR_MODEL_NAME") or os.getenv("ASR_MODEL") or "auto").strip()
         if model_name:
-            self.model_name = model_name
+            self.model_name = _resolve_model_identifier(model_name)
         elif env_model.lower() in ("", "auto"):
             self.model_name = "large-v3-turbo" if self.device == "cuda" else auto_model
         else:
-            self.model_name = env_model
+            self.model_name = _resolve_model_identifier(env_model)
 
         default_compute = "float16" if self.device == "cuda" else "int8"
         self.compute_type = compute_type or os.getenv("ASR_COMPUTE_TYPE", default_compute)
@@ -265,7 +279,10 @@ class VoiceASRService:
             beam_size if beam_size is not None else os.getenv("ASR_BEAM_SIZE", default_beam)
         )
         self.language = os.getenv("ASR_LANGUAGE", "vi")
-        self.hotwords = _build_domain_hotwords()
+        self._is_phowhisper = "phowhisper" in self.model_name.lower()
+        # PhoWhisper của VinAI được fine-tune không dùng tiền tố <|startofprev|> (hotwords) và timestamps;
+        # truyền hotwords vào PhoWhisper sẽ gây dừng sớm EOS ("."). Chỉ bật hotwords cho Whisper chuẩn.
+        self.hotwords = "" if self._is_phowhisper else _build_domain_hotwords()
         self._model: Any = None
         self._model_lock = threading.Lock()
         self._normalizer = get_normalizer()
@@ -276,24 +293,44 @@ class VoiceASRService:
                 if self._model is None:
                     from faster_whisper import WhisperModel  # type: ignore
 
-                    cpu_threads = int(os.getenv("ASR_CPU_THREADS", "4"))
+                    default_threads = str(min(8, os.cpu_count() or 4))
+                    cpu_threads = int(os.getenv("ASR_CPU_THREADS", default_threads))
+                    num_workers = int(os.getenv("ASR_NUM_WORKERS", "1"))
                     self._model = WhisperModel(
                         self.model_name,
                         device=self.device,
                         compute_type=self.compute_type,
                         cpu_threads=cpu_threads,
+                        num_workers=num_workers,
                     )
         return self._model
 
     def transcribe_array(self, samples: np.ndarray, duration_sec: float) -> ASRResult:
         t0 = time.perf_counter()
+
+        # Cổng năng lượng chặn audio im lặng tuyệt đối (tránh gọi model vô ích)
+        if samples.size == 0 or float(np.sqrt(np.mean(samples ** 2))) < 0.004:
+            latency_ms = int((time.perf_counter() - t0) * 1000)
+            return ASRResult(
+                raw_text="",
+                normalized_text="",
+                avg_logprob=-2.5,
+                no_speech_prob=1.0,
+                duration_sec=duration_sec,
+                latency_ms=latency_ms,
+                applied_normalizations=[],
+            )
+
         model = self._get_model()
 
-        # Tự cân bằng âm lượng an toàn cho micro laptop thu nhỏ (chỉ kích khi thực sự có tín hiệu, không kích nền im lặng)
-        if samples.size > 0:
-            peak = float(np.max(np.abs(samples)))
-            if 0.008 < peak < 0.4:
-                samples = np.clip(samples * (0.7 / peak), -1.0, 1.0).astype(np.float32)
+        # Chống vỡ đỉnh sóng (Audio Clipping): chỉ nâng nhẹ các clip quá nhỏ (peak < 0.25) lên mức an toàn 0.5 (-6 dBFS)
+        peak = float(np.max(np.abs(samples)))
+        if 0.008 < peak < 0.25:
+            samples = np.clip(samples * (0.5 / peak), -1.0, 1.0).astype(np.float32)
+
+        # Đệm 0.25s khoảng lặng sạch ở đầu & cuối để tránh cắt cụt âm tiết đầu ("tìm", "hủy") và âm cuối
+        pad_samples = np.zeros(int(16000 * 0.25), dtype=np.float32)
+        padded_samples = np.concatenate([pad_samples, samples.astype(np.float32), pad_samples])
 
         def _run_whisper(use_vad: bool) -> List[Any]:
             kwargs: dict[str, Any] = {
@@ -306,23 +343,23 @@ class VoiceASRService:
                 "vad_filter": use_vad,
                 "initial_prompt": None,
                 "hotwords": self.hotwords or None,
+                "without_timestamps": self._is_phowhisper,
                 "condition_on_previous_text": False,
             }
             if use_vad:
                 kwargs["vad_parameters"] = {
                     "threshold": self.vad_threshold,
-                    "min_silence_duration_ms": 300,
-                    "speech_pad_ms": 200,
+                    "min_silence_duration_ms": 450,
+                    "speech_pad_ms": 400,
                 }
-            seg_iter, _info = model.transcribe(samples, **kwargs)
+            seg_iter, _info = model.transcribe(padded_samples, **kwargs)
             return list(seg_iter)
 
-        segments = _run_whisper(use_vad=True)
-        # Fallback: nếu Silero VAD cắt sạch nhưng tín hiệu micro vẫn có năng lượng giọng nói thật, thử lại với vad_filter=False
-        if not segments and samples.size > 0 and duration_sec >= 0.4:
-            rms = float(np.sqrt(np.mean(samples ** 2)))
-            if rms >= 0.01:
-                segments = _run_whisper(use_vad=False)
+        # Với lệnh Push-to-Talk ngắn (<= 8s), tắt cắt Silero VAD để không cắt lẹm 100-150ms đầu/cuối âm tiết
+        use_vad_initial = duration_sec > 8.0
+        segments = _run_whisper(use_vad=use_vad_initial)
+        if not segments and use_vad_initial:
+            segments = _run_whisper(use_vad=False)
 
         if not segments:
             latency_ms = int((time.perf_counter() - t0) * 1000)

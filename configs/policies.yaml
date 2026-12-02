@@ -4,7 +4,8 @@ asr:
   high_avg_logprob: -0.35
   medium_avg_logprob: -0.45
   low_avg_logprob: -0.50
-  min_avg_logprob: -0.50  # Hiệu chỉnh theo báo cáo ASR Vòng 2 của Người B (high=-0.35, medium=-0.45, low=-0.50).
+  min_avg_logprob: -0.50  # Hiệu chỉnh cho faster-whisper (large-v3-turbo / small).
+  phowhisper_min_avg_logprob: -0.25  # Hiệu chỉnh riêng cho PhoWhisper-small CT2 int8 (câu sạch >= -0.20, nhiễu nặng <= -0.31).
   max_no_speech_prob: 0.6
 session:
   history_messages: 8

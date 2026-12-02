@@ -25,6 +25,7 @@ venv/
 .env.*
 !.env.example
 .cache/
+models/
 /data_pipeline/llm_data/outputs/
 /data_pipeline/llm_data/datasets/
 /data_pipeline/llm_data/reports/
