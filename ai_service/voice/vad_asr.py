@@ -101,22 +101,26 @@ def _build_domain_hotwords() -> str:
                             variant_vals.append(str(val))
                 terms.extend(sorted(set(variant_vals)))
 
-                # Trích động tên dòng sản phẩm dạng CamelCase (vd: AirPods, iPhone...) có thật trong products.name
+                # Trích động tên dòng sản phẩm có dạng CamelCase phổ biến (tần suất không phân biệt hoa thường >= 10,
+                # vd: AirPods, iPhone) từ products.name, loại bỏ các từ hiếm/tên shop gây nhiễu bias.
                 known_lower = {t.lower() for t in terms}
-                camel_counter: Counter[str] = Counter()
-                canonical_case: dict[str, str] = {}
+                token_counter: Counter[str] = Counter()
+                camel_spelling: dict[str, str] = {}
                 for (name,) in conn.execute("SELECT name FROM products WHERE name IS NOT NULL;"):
                     for tok in re.findall(r"\b[A-Za-z][A-Za-z0-9]{4,}\b", name):
                         low = tok.lower()
-                        if low in known_lower:
+                        if low in known_lower or "shop" in low or "store" in low:
                             continue
-                        is_camel = any(ch.islower() for ch in tok) and any(ch.isupper() for ch in tok[1:])
-                        if is_camel and "shop" not in low and "store" not in low:
-                            camel_counter[low] += 1
-                            canonical_case[low] = tok
-                for low, cnt in camel_counter.most_common(6):
-                    if cnt >= 4:
-                        terms.append(canonical_case[low])
+                        token_counter[low] += 1
+                        if any(ch.islower() for ch in tok) and any(ch.isupper() for ch in tok[1:]):
+                            camel_spelling[low] = tok
+                camel_ranked = sorted(
+                    ((low, token_counter[low]) for low in camel_spelling if token_counter[low] >= 10),
+                    key=lambda x: x[1],
+                    reverse=True,
+                )
+                for low, _cnt in camel_ranked[:6]:
+                    terms.append(camel_spelling[low])
                 loaded_from_db = True
             finally:
                 conn.close()
@@ -254,7 +258,7 @@ class VoiceASRService:
         default_compute = "float16" if self.device == "cuda" else "int8"
         self.compute_type = compute_type or os.getenv("ASR_COMPUTE_TYPE", default_compute)
         self.vad_threshold = float(
-            vad_threshold if vad_threshold is not None else os.getenv("VAD_THRESHOLD", "0.5")
+            vad_threshold if vad_threshold is not None else os.getenv("VAD_THRESHOLD", "0.35")
         )
         self.beam_size = int(
             beam_size if beam_size is not None else os.getenv("ASR_BEAM_SIZE", "1")
@@ -284,25 +288,40 @@ class VoiceASRService:
         t0 = time.perf_counter()
         model = self._get_model()
 
-        segments_iter, _info = model.transcribe(
-            samples,
-            language=self.language,
-            beam_size=self.beam_size,
-            temperature=(0.0, 0.2),
-            compression_ratio_threshold=2.2,
-            repetition_penalty=1.1,
-            no_repeat_ngram_size=3,
-            vad_filter=True,
-            vad_parameters={
-                "threshold": self.vad_threshold,
-                "min_silence_duration_ms": 300,
-                "speech_pad_ms": 200,
-            },
-            initial_prompt=None,
-            hotwords=self.hotwords or None,
-            condition_on_previous_text=False,
-        )
-        segments = list(segments_iter)
+        # Tự cân bằng âm lượng an toàn cho micro laptop thu nhỏ (chỉ kích khi thực sự có tín hiệu, không kích nền im lặng)
+        if samples.size > 0:
+            peak = float(np.max(np.abs(samples)))
+            if 0.008 < peak < 0.4:
+                samples = np.clip(samples * (0.7 / peak), -1.0, 1.0).astype(np.float32)
+
+        def _run_whisper(use_vad: bool) -> List[Any]:
+            kwargs: dict[str, Any] = {
+                "language": self.language,
+                "beam_size": self.beam_size,
+                "temperature": (0.0, 0.2),
+                "compression_ratio_threshold": 2.2,
+                "repetition_penalty": 1.1,
+                "no_repeat_ngram_size": 3,
+                "vad_filter": use_vad,
+                "initial_prompt": None,
+                "hotwords": self.hotwords or None,
+                "condition_on_previous_text": False,
+            }
+            if use_vad:
+                kwargs["vad_parameters"] = {
+                    "threshold": self.vad_threshold,
+                    "min_silence_duration_ms": 300,
+                    "speech_pad_ms": 200,
+                }
+            seg_iter, _info = model.transcribe(samples, **kwargs)
+            return list(seg_iter)
+
+        segments = _run_whisper(use_vad=True)
+        # Fallback: nếu Silero VAD cắt sạch nhưng tín hiệu micro vẫn có năng lượng giọng nói thật, thử lại với vad_filter=False
+        if not segments and samples.size > 0 and duration_sec >= 0.4:
+            rms = float(np.sqrt(np.mean(samples ** 2)))
+            if rms >= 0.01:
+                segments = _run_whisper(use_vad=False)
 
         if not segments:
             latency_ms = int((time.perf_counter() - t0) * 1000)

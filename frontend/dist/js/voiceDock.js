@@ -139,44 +139,105 @@ export class VoiceDockView {
     if (this.state === "processing") return;
 
     if (this.state === "recording" && this.mediaRecorder) {
-      this.mediaRecorder.stop();
+      try {
+        if (this.mediaRecorder.state === "recording") {
+          this.mediaRecorder.requestData?.();
+          this.mediaRecorder.stop();
+        }
+      } catch {
+        this.state = "idle";
+        this.render();
+      }
       return;
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      this.onError("Trình duyệt không hỗ trợ thu âm (hãy dùng http://localhost hoặc bấm 4 nút giọng mẫu).");
+      this.onError("Trình duyệt không hỗ trợ thu âm (hãy mở bằng https:// hoặc http://localhost).");
       return;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
           ? "audio/webm"
-          : "";
+          : MediaRecorder.isTypeSupported("audio/mp4")
+            ? "audio/mp4"
+            : "";
       this.audioChunks = [];
       this.mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      // Thanh đo sóng âm trực tiếp để người dùng thấy ngay micro có đang thu tiếng hay không
+      let audioCtx = null;
+      let meterRaf = null;
+      let maxPeakSeen = 0;
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (Ctx) {
+          audioCtx = new Ctx();
+          const source = audioCtx.createMediaStreamSource(stream);
+          const analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          const buf = new Uint8Array(analyser.frequencyBinCount);
+          const updateMeter = () => {
+            if (this.state !== "recording") return;
+            analyser.getByteTimeDomainData(buf);
+            let peak = 0;
+            for (let i = 0; i < buf.length; i++) {
+              const v = Math.abs((buf[i] - 128) / 128);
+              if (v > peak) peak = v;
+            }
+            if (peak > maxPeakSeen) maxPeakSeen = peak;
+            const bar = this.root.querySelector("#mic-level-fill");
+            if (bar) {
+              const pct = Math.min(100, Math.round(peak * 250));
+              bar.style.width = `${pct}%`;
+            }
+            meterRaf = requestAnimationFrame(updateMeter);
+          };
+          meterRaf = requestAnimationFrame(updateMeter);
+        }
+      } catch {
+        // Không chặn ghi âm nếu AudioContext bị giới hạn
+      }
 
       this.mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) this.audioChunks.push(e.data);
       };
 
       this.mediaRecorder.onstop = async () => {
+        if (meterRaf) cancelAnimationFrame(meterRaf);
+        if (audioCtx) audioCtx.close().catch(() => {});
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(this.audioChunks, { type: this.mediaRecorder.mimeType || "audio/webm" });
-        if (blob.size < 500) {
+
+        const actualType = this.mediaRecorder.mimeType || mimeType || "audio/webm";
+        const ext = actualType.includes("mp4") ? "m4a" : "webm";
+        const blob = new Blob(this.audioChunks, { type: actualType });
+        if (blob.size < 300) {
           this.state = "idle";
           this.render();
+          this.onError("Đoạn ghi âm quá ngắn hoặc trống. Bạn hãy bấm Nói, nói rõ câu lệnh rồi mới bấm Dừng nhé.");
           return;
         }
+        if (maxPeakSeen > 0 && maxPeakSeen < 0.01) {
+          this.onError("Tín hiệu micro rất nhỏ (gần như im lặng). Hãy kiểm tra lại thiết bị micro mặc định trong trình duyệt.");
+        }
         await this._dispatchCommand(
-          { audioBlob: blob, filename: "mic_recording.webm" },
-          "Đang giải mã audio/webm & chạy Silero VAD + Whisper..."
+          { audioBlob: blob, filename: `mic_recording.${ext}` },
+          `Đang gửi bản ghi (${(blob.size / 1024).toFixed(1)} KB) qua Silero VAD + Whisper...`
         );
       };
 
-      this.mediaRecorder.start();
+      this.mediaRecorder.start(250);
       this.state = "recording";
       this.render();
     } catch (err) {
@@ -283,6 +344,16 @@ export class VoiceDockView {
 
           <div class="flex-1 w-full">
             <p class="text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Phản hồi của Trợ lý AI</p>
+            ${
+              isRec
+                ? `<div class="mb-2 flex items-center gap-2">
+                     <span class="text-[11px] text-rose-300 font-medium shrink-0">Âm lượng mic:</span>
+                     <div class="flex-1 h-2 bg-slate-800 rounded-full overflow-hidden">
+                       <div id="mic-level-fill" class="h-full bg-gradient-to-r from-emerald-400 to-rose-500 transition-all duration-75" style="width: 4%"></div>
+                     </div>
+                   </div>`
+                : ""
+            }
             <p class="text-sm text-slate-100 leading-relaxed min-h-[42px]">
               ${
                 this.lastReply ||
