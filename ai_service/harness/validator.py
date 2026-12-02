@@ -1,10 +1,38 @@
 """Tách lỗi schema (model có thể sửa) và thông tin thiếu (người dùng phải chọn)."""
 from shared.schemas import TOOL_ARGS_SCHEMA_MAP, ToolCallPayload
 
+_VARIANT_KEYS = ("color", "size", "storage", "switch")
+
 
 async def validate_tool(call, state, store):
     schema = TOOL_ARGS_SCHEMA_MAP[call.name]
     arguments = dict(call.arguments)
+    if call.name in ("search_products", "manage_cart"):
+        # Nếu LLM đặt color/size/storage/switch ở cấp ngoài, gom vào dict `variants` hợp lệ.
+        moved = {k: arguments.pop(k) for k in _VARIANT_KEYS if k in arguments}
+        if moved:
+            raw_variants = arguments.get("variants")
+            merged = dict(raw_variants) if isinstance(raw_variants, dict) else {}
+            for k, v in moved.items():
+                if v is not None and str(v).strip():
+                    merged.setdefault(k, str(v).strip())
+            if merged:
+                arguments["variants"] = merged
+        if isinstance(arguments.get("variants"), dict):
+            arguments["variants"] = {
+                str(k): str(v).strip()
+                for k, v in arguments["variants"].items()
+                if v is not None and str(v).strip()
+            }
+    if call.name == "search_products":
+        for price_key in ("min_price", "max_price"):
+            val = arguments.get(price_key)
+            if isinstance(val, float) and val.is_integer():
+                arguments[price_key] = int(val)
+            elif isinstance(val, str) and val.strip().isdigit():
+                arguments[price_key] = int(val.strip())
+        if isinstance(arguments.get("min_rating"), int):
+            arguments["min_rating"] = float(arguments["min_rating"])
     extras = set(arguments) - set(schema.model_fields)
     if extras:
         raise ValueError(f"Tham số không được khai báo: {sorted(extras)}")

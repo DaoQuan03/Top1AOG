@@ -13,7 +13,7 @@ import sqlite3
 import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
-from rapidfuzz import fuzz, process
+from rapidfuzz import fuzz, process, utils
 
 from shared.schemas import ProductItem, SearchProductsArgs, SearchProductsResponse
 from store_backend.database import db_session
@@ -24,12 +24,37 @@ def _strip_accents(text: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).replace("đ", "d").replace("Đ", "D")
 
 
-def _tokenize_fts_query(keyword: str) -> str:
+def _tokenize_fts_query(keyword: str, operator: str = "AND") -> str:
     """Chuyển keyword tự do thành biểu thức FTS5 an toàn (tránh lỗi cú pháp dấu ngoặc/ký tự đặc biệt)."""
     tokens = re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword.strip())
     if not tokens:
         return ""
-    return " OR ".join(f'"{tok}"*' for tok in tokens)
+    return f" {operator} ".join(f'"{tok}"*' for tok in tokens)
+
+
+_GENERIC_SEARCH_TOKENS = {
+    "giay", "sneaker", "ao", "thun", "tai", "nghe", "dien", "thoai",
+    "ban", "phim", "co", "chup", "chay", "bo", "the", "thao", "nam", "nu",
+    "mau", "trang", "den", "xanh", "xam", "bac", "tim", "do", "hong", "size",
+    "chinh", "hang", "mall", "gia", "re", "tot", "dep", "moi", "cu",
+}
+
+
+def _has_typo_brand_token(conn: sqlite3.Connection, keyword: Optional[str]) -> bool:
+    """Kiểm tra xem keyword có chứa từ lạ gần âm với tên hãng trong kho hay không (vd: 'giày nai')."""
+    if not keyword or not keyword.strip():
+        return False
+    canonical = [r["brand"] for r in conn.execute("SELECT DISTINCT brand FROM products;").fetchall()]
+    canonical_lower = {b.strip().lower() for b in canonical}
+    for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword):
+        low = tok.strip().lower()
+        norm = _strip_accents(low)
+        if len(low) < 3 or norm in _GENERIC_SEARCH_TOKENS or low in canonical_lower:
+            continue
+        match = process.extractOne(low, canonical, scorer=fuzz.WRatio, processor=utils.default_process)
+        if match and match[1] >= 55.0:
+            return True
+    return False
 
 
 def ensure_fts_index(conn: sqlite3.Connection) -> None:
@@ -115,12 +140,18 @@ def _suggest_brands(
     if brand_query and brand_query.strip():
         probe_terms.append(brand_query.strip())
     if keyword and keyword.strip():
-        probe_terms.append(keyword.strip())
-        probe_terms.extend(t for t in re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword) if len(t) >= 2)
+        kw_tokens = [
+            t for t in re.findall(r"[0-9A-Za-zÀ-ỹ]+", keyword)
+            if len(t) >= 2 and _strip_accents(t.lower()) not in _GENERIC_SEARCH_TOKENS
+        ]
+        probe_terms.extend(kw_tokens)
+        if not probe_terms:
+            probe_terms.append(keyword.strip())
 
     best_scores: Dict[str, float] = {}
     for term in probe_terms:
-        matches = process.extract(term, canonical_brands, scorer=fuzz.WRatio, limit=top_k)
+        scorer = fuzz.ratio if len(term.strip()) <= 4 else fuzz.WRatio
+        matches = process.extract(term, canonical_brands, scorer=scorer, processor=utils.default_process, limit=top_k)
         for cand_brand, score, _ in matches:
             if score >= 45.0:
                 best_scores[cand_brand] = max(best_scores.get(cand_brand, 0.0), float(score))
@@ -187,7 +218,13 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
                 ORDER BY {order_by}
                 LIMIT ?
             """
-            query_params = [fts_query, *params, max(args.limit * 5, 50)]
+            # Ưu tiên khớp chặt AND trước để tăng độ chính xác; chỉ fallback OR nếu không chứa từ lỗi tên hãng
+            fts_and = _tokenize_fts_query(args.keyword or "", operator="AND")
+            rows = conn.execute(sql, [fts_and, *params, max(args.limit * 5, 50)]).fetchall()
+            if not rows and (args.brand or not _has_typo_brand_token(conn, args.keyword)):
+                fts_or = _tokenize_fts_query(args.keyword or "", operator="OR")
+                if fts_or and fts_or != fts_and:
+                    rows = conn.execute(sql, [fts_or, *params, max(args.limit * 5, 50)]).fetchall()
         else:
             order_by = sort_sql_map.get(args.sort_by, "p.is_mall DESC, p.rating DESC, p.sold_count DESC")
             sql = f"""
@@ -198,8 +235,7 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
                 LIMIT ?
             """
             query_params = [*params, max(args.limit * 5, 50)]
-
-        rows = conn.execute(sql, query_params).fetchall()
+            rows = conn.execute(sql, query_params).fetchall()
         matched_items: List[ProductItem] = []
         for row in rows:
             prod = _row_to_product_item(row)
@@ -224,7 +260,11 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
             }
             brand_is_known = bool(args.brand and args.brand.strip().lower() in canonical_lower)
             # Chỉ sinh suggested_brands khi tên hãng KHÔNG có trong DB (tránh vòng lặp giả khi chỉ hết hàng/sai tầm giá)
-            if (args.brand and not brand_is_known) or (not args.brand and not args.category):
+            if (
+                (args.brand and not brand_is_known)
+                or (not args.brand and not args.category)
+                or (not args.brand and _has_typo_brand_token(conn, args.keyword))
+            ):
                 suggested_brands = _suggest_brands(conn, args.brand, args.keyword, top_k=3)
 
             if suggested_brands:
