@@ -16,6 +16,7 @@ class StateManager:
     def context(self, state):
         data = state.model_dump(mode="json", exclude={"history"})
         data["last_viewed_products"] = data["last_viewed_products"][:self.policy["prompt_products"]]
+        data["cart"]["total_quantity"] = sum(item.quantity for item in state.cart.items)
         return data
 
     def remember(self, state, user, reply):

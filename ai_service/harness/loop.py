@@ -157,6 +157,23 @@ class Harness:
                 call = parse_output(raw)
                 await log("LLM", "tool_call" if isinstance(call, ToolCallPayload) else "reply")
                 if isinstance(call, str):
+                    # Chặn ảo giác LLM báo "giỏ hàng trống" hoặc đếm nhầm số dòng thay vì tổng quantity khi giỏ đang có hàng
+                    if state.cart.items:
+                        reply_low = call.lower()
+                        total_qty = sum(item.quantity for item in state.cart.items)
+                        if "giỏ hàng" in reply_low and any(
+                            k in reply_low for k in ("trống", "chưa có sản phẩm", "không có sản phẩm")
+                        ):
+                            await log("GUARDRAIL", "blocked_empty_cart_hallucination", "warning")
+                            safe_reply = (
+                                f"Giỏ hàng hiện đang có {total_qty} sản phẩm "
+                                f"(tổng tạm tính {state.cart.final_total:,} đồng). "
+                                "Bạn muốn thanh toán toàn bộ bằng COD, ShopeePay hay Card?"
+                            )
+                            return await clarify(safe_reply)
+                        m_cnt = re.search(r"(giỏ hàng(?:\s+hiện)?(?:\s+đang)?\s+có\s+)(\d+)(\s+sản phẩm)", call, flags=re.IGNORECASE)
+                        if m_cnt and int(m_cnt.group(2)) != total_qty:
+                            call = call[: m_cnt.start(2)] + str(total_qty) + call[m_cnt.end(2) :]
                     if call.endswith("?") or state.pending_action:
                         return await clarify(call)
                     state.clarify_count = 0
