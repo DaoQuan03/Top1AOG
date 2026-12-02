@@ -199,6 +199,89 @@ def _suggest_brands(
     return [b for b, _ in ranked[:top_k]]
 
 
+def _vn_phonetic_key(s: str) -> str:
+    """Khóa ngữ âm tiếng Việt tổng quát để so khớp các từ tiếng Anh đọc kiểu Việt (vd: 'xóp bị bay' ~ 'shopeepay')."""
+    k = "".join(_strip_accents(s).lower().split())
+    k = k.replace("sh", "s").replace("x", "s").replace("ee", "i").replace("oo", "u").replace("b", "p").replace("ph", "f")
+    return re.sub(r"(.)\1+", r"\1", k)
+
+
+def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, str]]]:
+    """
+    Chuẩn hóa tổng quát trước LLM cho các thực thể tiếng Anh & cụm giỏ hàng hay bị PhoWhisper Việt hóa:
+    1. Phương thức thanh toán: ShopeePay (khóa ngữ âm >= 78), COD ('xe ô đê'/'xi ô đi'), Card (sau 'thanh toán bằng/bâng ...').
+    2. Từ khóa mua sắm tiếng Anh phổ biến: review, sneaker, Red/Brown/Blue Switch.
+    3. Cụm 'giỏ hàng' bị sai dấu thanh điệu (gió hàng, giỏ hang, giỏ an, nhỏ hàng).
+    4. 12 thương hiệu đa âm tiết qua resolve_phonetic_brand_in_text (khóa 2 lớp score >= 55, margin >= 15).
+    """
+    if not text or not text.strip():
+        return text, []
+
+    updated = text
+    fixes: List[Tuple[str, str]] = []
+
+    # 1. Sửa lỗi sai dấu phổ biến của cụm "giỏ hàng" khi dùng PhoWhisper
+    cart_pat = re.compile(r"(?i)\b(?:gió\s+hàng|giỏ\s+hang|giỏ\s+an|nhỏ\s+hàng|vỏ\s+hàng)\b")
+    m_cart = cart_pat.search(updated)
+    if m_cart:
+        raw_c = m_cart.group(0)
+        updated = cart_pat.sub("giỏ hàng", updated)
+        fixes.append((raw_c, "giỏ hàng"))
+
+    # 2. Chuẩn hóa phương thức thanh toán: ShopeePay (bằng khóa ngữ âm đa từ, không hardcode từng biến thể)
+    if "shopeepay" not in updated.lower():
+        tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[0-9A-Za-zÀ-ỹ]+", updated)]
+        target_key = _vn_phonetic_key("ShopeePay")  # "sopipay"
+        best_sp = None
+        for n in (3, 2):
+            for i in range(len(tokens) - n + 1):
+                sl = tokens[i : i + n]
+                raw_span = updated[sl[0][1] : sl[-1][2]]
+                score = float(fuzz.ratio(_vn_phonetic_key(raw_span), target_key))
+                if score >= 78.0 and (best_sp is None or score > best_sp[0]):
+                    best_sp = (score, sl[0][1], sl[-1][2], raw_span)
+        if best_sp is not None:
+            _, st, en, raw_sp = best_sp
+            updated = updated[:st] + "ShopeePay" + updated[en:]
+            fixes.append((raw_sp, "ShopeePay"))
+
+    # 3. Chuẩn hóa COD (đọc rời C-O-D: 'xe ô đê', 'xi ô đi', 'xê ô đê') và Card (sau ngữ cảnh thanh toán)
+    cod_pat = re.compile(r"(?i)\b(?:x[eêi]|c[eêi])\s*[oô]\s*[dđ][eêi]\b")
+    m_cod = cod_pat.search(updated)
+    if m_cod:
+        raw_cod = m_cod.group(0)
+        updated = cod_pat.sub("COD", updated)
+        fixes.append((raw_cod, "COD"))
+
+    card_ctx_pat = re.compile(r"(?i)(\b(?:thanh\s+toán|trả)\s+(?:bằng|bâng|qua|thẻ)\s+)(cạc|cạt|cạch|cọt|cát)\b")
+    m_card = card_ctx_pat.search(updated)
+    if m_card:
+        raw_card = m_card.group(2)
+        updated = card_ctx_pat.sub(r"\1Card", updated)
+        fixes.append((raw_card, "Card"))
+
+    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (review, sneaker, switch)
+    en_patterns = (
+        (re.compile(r"(?i)\b(?:ri\s*viu|rì\s*viu)\b"), "review"),
+        (re.compile(r"(?i)\b(?:sờ\s*ních\s*cơ|ních\s*cơ|snick\s*cơ)\b"), "sneaker"),
+        (re.compile(r"(?i)\b(?:bờ\s*rao\s*sờ\s*uýt|brao\s*switch)\b"), "Brown Switch"),
+        (re.compile(r"(?i)\b(?:rét\s*sờ\s*uýt|red\s*sờ\s*uýt)\b"), "Red Switch"),
+        (re.compile(r"(?i)\b(?:bờ\s*lu\s*sờ\s*uýt|blu\s*sờ\s*uýt)\b"), "Blue Switch"),
+    )
+    for pat, repl in en_patterns:
+        m_en = pat.search(updated)
+        if m_en:
+            fixes.append((m_en.group(0), repl))
+            updated = pat.sub(repl, updated)
+
+    # 5. Chuẩn hóa 12 thương hiệu đa âm tiết từ DB
+    updated, brand_fix = resolve_phonetic_brand_in_text(updated)
+    if brand_fix:
+        fixes.append(brand_fix)
+
+    return updated, fixes
+
+
 def resolve_phonetic_brand_in_text(text: str, *, min_score: float = 55.0, min_margin: float = 15.0) -> Tuple[str, Optional[Tuple[str, str]]]:
     """
     Tầng chuẩn hóa tên hãng gần âm trước LLM (chỉ xử lý cụm đa âm tiết 2–4 từ như

@@ -123,6 +123,17 @@ def run_harness_turn(
             # Khớp địa chỉ mặc định "Nhà riêng" trong store_backend/routers/orders.py cho demo UI.
             state.default_address = "Nhà riêng"
 
+        # Đồng bộ giỏ hàng thực tế từ SQLite vào state.cart TRƯỚC khi gọi LLM (không sinh thêm tool_call mới),
+        # đảm bảo Qwen luôn thấy đúng sản phẩm kể cả khi người dùng thêm/sửa trực tiếp bằng nút trên UI.
+        try:
+            from store_backend.database import db_session
+            from store_backend.routers import cart as cart_router
+
+            with db_session() as conn:
+                state.cart = cart_router.build_cart_state(conn, session_id)
+        except Exception:
+            pass
+
         asr_obj: Optional[ASRResult] = None
         if asr_info.get("source") == "audio":
             asr_obj = ASRResult(

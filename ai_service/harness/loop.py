@@ -22,7 +22,8 @@ def result_reply(name, result):
     if hasattr(result, "message"):
         return result.message
     if name == "search_products":
-        return response_text("search", count=result.total_found) if result.items else response_text("no_results")
+        # Báo đúng số lượng sản phẩm thực sự trả về & hiển thị trên màn hình (len(result.items))
+        return response_text("search", count=len(result.items)) if result.items else response_text("no_results")
     if name == "get_product_info":
         reviews = response_text(
             "reviews", positive=result.review_summary_stats.get("positive", 0),
@@ -130,16 +131,17 @@ class Harness:
         if not state.last_viewed_products and has_ordinal_ref and is_item_action and not is_search_intent:
             return await clarify("Bạn chưa tìm sản phẩm nào trước đó, bạn muốn mình tìm sản phẩm gì trước nhé?")
 
-        # Chuẩn hóa tên hãng đọc lệch đa âm tiết trước khi đưa vào LLM
-        # (vd: PhoWhisper nghe 'Logitech' -> 'lỗi di tích' / 'nuôi di tích' -> chuẩn hóa thành 'Logitech').
+        # Chuẩn hóa thực thể tiếng Anh đọc lệch (thương hiệu, ShopeePay/COD/Card, review/sneaker, giỏ hàng)
+        # trước khi đưa vào LLM để Qwen gọi đúng tool ngay từ bước 1.
         llm_text = text
         try:
-            from store_backend.search_engine import resolve_phonetic_brand_in_text
+            from store_backend.search_engine import resolve_phonetic_entities_in_text
 
-            resolved_text, brand_fix = resolve_phonetic_brand_in_text(text)
-            if brand_fix:
+            resolved_text, entity_fixes = resolve_phonetic_entities_in_text(text)
+            if entity_fixes:
                 llm_text = resolved_text
-                await log("SELF_CORRECTION", f"brand_phonetic: '{brand_fix[0]}' -> '{brand_fix[1]}'", "warning")
+                summary = ", ".join(f"'{a}' -> '{b}'" for a, b in entity_fixes)
+                await log("SELF_CORRECTION", f"phonetic_entities: {summary}", "warning")
         except Exception:
             llm_text = text
 
