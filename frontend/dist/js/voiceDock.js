@@ -9,6 +9,57 @@
 
 import { sendVoiceCommand } from "./apiClient.js";
 
+function downsampleTo16k(float32Samples, inputSampleRate, targetRate = 16000) {
+  if (!float32Samples.length) return new Float32Array(0);
+  if (inputSampleRate === targetRate) return float32Samples;
+  const ratio = inputSampleRate / targetRate;
+  const newLen = Math.max(1, Math.round(float32Samples.length / ratio));
+  const out = new Float32Array(newLen);
+  let offsetResult = 0;
+  let offsetBuffer = 0;
+  while (offsetResult < newLen) {
+    const nextOffsetBuffer = Math.min(float32Samples.length, Math.round((offsetResult + 1) * ratio));
+    let accum = 0;
+    let count = 0;
+    for (let i = offsetBuffer; i < nextOffsetBuffer; i++) {
+      accum += float32Samples[i];
+      count++;
+    }
+    out[offsetResult] = count > 0 ? accum / count : 0;
+    offsetResult++;
+    offsetBuffer = nextOffsetBuffer;
+  }
+  return out;
+}
+
+function encodeWav16kMono(samples, sampleRate = 16000) {
+  const buffer = new ArrayBuffer(44 + samples.length * 2);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + samples.length * 2, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, samples.length * 2, true);
+  let offset = 44;
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    offset += 2;
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
 const SAMPLE_DEMOS = [
   {
     id: "01",
@@ -56,6 +107,7 @@ export class VoiceDockView {
     this.showTextFallback = false;
     this.mediaRecorder = null;
     this.audioChunks = [];
+    this._stopRecorder = null;
     this.currentAudio = null;
     this.lastReply = "";
     this.clarifyData = null;
@@ -138,16 +190,10 @@ export class VoiceDockView {
   async toggleMic() {
     if (this.state === "processing") return;
 
-    if (this.state === "recording" && this.mediaRecorder) {
-      try {
-        if (this.mediaRecorder.state === "recording") {
-          this.mediaRecorder.requestData?.();
-          this.mediaRecorder.stop();
-        }
-      } catch {
-        this.state = "idle";
-        this.render();
-      }
+    if (this.state === "recording" && this._stopRecorder) {
+      const stopFn = this._stopRecorder;
+      this._stopRecorder = null;
+      await stopFn();
       return;
     }
 
@@ -157,89 +203,136 @@ export class VoiceDockView {
     }
 
     try {
+      // Tắt noiseSuppression & echoCancellation của WebRTC để không làm bóp méo thanh điệu tiếng Việt
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
+          echoCancellation: false,
+          noiseSuppression: false,
           autoGainControl: true,
           channelCount: 1,
         },
       });
+
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) {
+        // Thu PCM 16kHz mono .wav không nén trực tiếp trong trình duyệt (không mất chất lượng do Opus/WebM)
+        const audioCtx = new Ctx();
+        if (audioCtx.state === "suspended") {
+          await audioCtx.resume();
+        }
+        const source = audioCtx.createMediaStreamSource(stream);
+        const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+        const silentGain = audioCtx.createGain();
+        silentGain.gain.value = 0;
+
+        const pcmChunks = [];
+        let totalSamples = 0;
+        let maxPeakSeen = 0;
+
+        processor.onaudioprocess = (e) => {
+          if (this.state !== "recording") return;
+          const input = e.inputBuffer.getChannelData(0);
+          const copy = new Float32Array(input.length);
+          let peak = 0;
+          for (let i = 0; i < input.length; i++) {
+            const v = input[i];
+            copy[i] = v;
+            const av = Math.abs(v);
+            if (av > peak) peak = av;
+          }
+          if (peak > maxPeakSeen) maxPeakSeen = peak;
+          pcmChunks.push(copy);
+          totalSamples += copy.length;
+
+          const bar = this.root.querySelector("#mic-level-fill");
+          if (bar) {
+            bar.style.width = `${Math.min(100, Math.round(peak * 250))}%`;
+          }
+        };
+
+        source.connect(processor);
+        processor.connect(silentGain);
+        silentGain.connect(audioCtx.destination);
+
+        this.state = "recording";
+        this.render();
+
+        this._stopRecorder = async () => {
+          try {
+            processor.disconnect();
+            source.disconnect();
+            silentGain.disconnect();
+          } catch {}
+          stream.getTracks().forEach((t) => t.stop());
+          const sampleRate = audioCtx.sampleRate || 48000;
+          await audioCtx.close().catch(() => {});
+
+          if (totalSamples < sampleRate * 0.25) {
+            this.state = "idle";
+            this.render();
+            this.onError("Đoạn ghi âm quá ngắn. Bạn hãy bấm Nói, nói rõ câu lệnh rồi mới bấm Dừng nhé.");
+            return;
+          }
+
+          const merged = new Float32Array(totalSamples);
+          let offset = 0;
+          for (const chunk of pcmChunks) {
+            merged.set(chunk, offset);
+            offset += chunk.length;
+          }
+          const resampled = downsampleTo16k(merged, sampleRate, 16000);
+          const wavBlob = encodeWav16kMono(resampled, 16000);
+
+          if (maxPeakSeen < 0.01) {
+            this.onError("Tín hiệu micro rất nhỏ (gần như im lặng). Hãy kiểm tra thiết bị micro mặc định trong trình duyệt.");
+          }
+          await this._dispatchCommand(
+            { audioBlob: wavBlob, filename: "mic_recording.wav" },
+            `Đang gửi âm thanh WAV 16kHz (${(wavBlob.size / 1024).toFixed(1)} KB) qua Whisper GPU...`
+          );
+        };
+        return;
+      }
+
+      // Fallback nếu trình duyệt không hỗ trợ AudioContext
       const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
         ? "audio/webm;codecs=opus"
         : MediaRecorder.isTypeSupported("audio/webm")
           ? "audio/webm"
-          : MediaRecorder.isTypeSupported("audio/mp4")
-            ? "audio/mp4"
-            : "";
+          : "";
       this.audioChunks = [];
-      this.mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-
-      // Thanh đo sóng âm trực tiếp để người dùng thấy ngay micro có đang thu tiếng hay không
-      let audioCtx = null;
-      let meterRaf = null;
-      let maxPeakSeen = 0;
-      try {
-        const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (Ctx) {
-          audioCtx = new Ctx();
-          const source = audioCtx.createMediaStreamSource(stream);
-          const analyser = audioCtx.createAnalyser();
-          analyser.fftSize = 256;
-          source.connect(analyser);
-          const buf = new Uint8Array(analyser.frequencyBinCount);
-          const updateMeter = () => {
-            if (this.state !== "recording") return;
-            analyser.getByteTimeDomainData(buf);
-            let peak = 0;
-            for (let i = 0; i < buf.length; i++) {
-              const v = Math.abs((buf[i] - 128) / 128);
-              if (v > peak) peak = v;
-            }
-            if (peak > maxPeakSeen) maxPeakSeen = peak;
-            const bar = this.root.querySelector("#mic-level-fill");
-            if (bar) {
-              const pct = Math.min(100, Math.round(peak * 250));
-              bar.style.width = `${pct}%`;
-            }
-            meterRaf = requestAnimationFrame(updateMeter);
-          };
-          meterRaf = requestAnimationFrame(updateMeter);
-        }
-      } catch {
-        // Không chặn ghi âm nếu AudioContext bị giới hạn
-      }
+      this.mediaRecorder = mimeType
+        ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128000 })
+        : new MediaRecorder(stream);
 
       this.mediaRecorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) this.audioChunks.push(e.data);
       };
 
       this.mediaRecorder.onstop = async () => {
-        if (meterRaf) cancelAnimationFrame(meterRaf);
-        if (audioCtx) audioCtx.close().catch(() => {});
         stream.getTracks().forEach((t) => t.stop());
-
-        const actualType = this.mediaRecorder.mimeType || mimeType || "audio/webm";
-        const ext = actualType.includes("mp4") ? "m4a" : "webm";
-        const blob = new Blob(this.audioChunks, { type: actualType });
+        const blob = new Blob(this.audioChunks, { type: this.mediaRecorder.mimeType || "audio/webm" });
         if (blob.size < 300) {
           this.state = "idle";
           this.render();
-          this.onError("Đoạn ghi âm quá ngắn hoặc trống. Bạn hãy bấm Nói, nói rõ câu lệnh rồi mới bấm Dừng nhé.");
+          this.onError("Đoạn ghi âm quá ngắn hoặc trống.");
           return;
         }
-        if (maxPeakSeen > 0 && maxPeakSeen < 0.01) {
-          this.onError("Tín hiệu micro rất nhỏ (gần như im lặng). Hãy kiểm tra lại thiết bị micro mặc định trong trình duyệt.");
-        }
         await this._dispatchCommand(
-          { audioBlob: blob, filename: `mic_recording.${ext}` },
-          `Đang gửi bản ghi (${(blob.size / 1024).toFixed(1)} KB) qua Silero VAD + Whisper...`
+          { audioBlob: blob, filename: "mic_recording.webm" },
+          `Đang gửi bản ghi (${(blob.size / 1024).toFixed(1)} KB) qua Whisper GPU...`
         );
       };
 
       this.mediaRecorder.start(250);
       this.state = "recording";
       this.render();
+      this._stopRecorder = async () => {
+        if (this.mediaRecorder && this.mediaRecorder.state === "recording") {
+          this.mediaRecorder.requestData?.();
+          this.mediaRecorder.stop();
+        }
+      };
     } catch (err) {
       this.state = "idle";
       this.render();

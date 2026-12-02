@@ -260,8 +260,9 @@ class VoiceASRService:
         self.vad_threshold = float(
             vad_threshold if vad_threshold is not None else os.getenv("VAD_THRESHOLD", "0.35")
         )
+        default_beam = "5" if self.device == "cuda" else "1"
         self.beam_size = int(
-            beam_size if beam_size is not None else os.getenv("ASR_BEAM_SIZE", "1")
+            beam_size if beam_size is not None else os.getenv("ASR_BEAM_SIZE", default_beam)
         )
         self.language = os.getenv("ASR_LANGUAGE", "vi")
         self.hotwords = _build_domain_hotwords()
