@@ -209,6 +209,37 @@ export class VoiceDockView {
     }
   }
 
+  speakBrowserTts(text) {
+    if (!text || this.muted || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = "vi-VN";
+      utter.rate = 1.05;
+      const voices = window.speechSynthesis.getVoices() || [];
+      const viVoice = voices.find((v) => (v.lang || "").toLowerCase().startsWith("vi"));
+      if (viVoice) utter.voice = viVoice;
+      this.state = "speaking";
+      this.render();
+      utter.onend = () => {
+        if (this.state === "speaking") {
+          this.state = "idle";
+          this.render();
+        }
+      };
+      utter.onerror = () => {
+        if (this.state === "speaking") {
+          this.state = "idle";
+          this.render();
+        }
+      };
+      window.speechSynthesis.speak(utter);
+    } catch {
+      this.state = "idle";
+      this.render();
+    }
+  }
+
   async _dispatchCommand(payload, loadingLabel) {
     this.state = "processing";
     this.render();
@@ -221,6 +252,8 @@ export class VoiceDockView {
       this.onTurnResult(data);
       if (data.audio_base64) {
         this.playTtsBase64(data.audio_base64);
+      } else if (data.reply_text) {
+        this.speakBrowserTts(data.reply_text);
       }
     } catch (err) {
       this.state = "idle";
@@ -231,6 +264,10 @@ export class VoiceDockView {
 
   async toggleMic() {
     if (this.state === "processing") return;
+    try {
+      if (this.currentAudio) this.currentAudio.pause();
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    } catch {}
 
     if (this.state === "recording" && this._stopRecorder) {
       const stopFn = this._stopRecorder;
@@ -555,7 +592,10 @@ export class VoiceDockView {
     this.root.querySelector("#mic-btn").onclick = () => this.toggleMic();
     this.root.querySelector("#toggle-mute-btn").onclick = () => {
       this.muted = !this.muted;
-      if (this.muted && this.currentAudio) this.currentAudio.pause();
+      if (this.muted) {
+        if (this.currentAudio) this.currentAudio.pause();
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+      }
       this.render();
     };
     this.root.querySelector("#toggle-text-btn").onclick = () => {

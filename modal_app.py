@@ -148,7 +148,9 @@ class VoiceShoppingService:
         os.environ["ASR_DEVICE"] = "cuda"
         os.environ["ASR_MODEL_NAME"] = PHOWHISPER_DIR
         os.environ["ASR_COMPUTE_TYPE"] = "float16"
-        os.environ["TTS_ENABLED"] = "1"
+        # Tắt Edge-TTS phía server trên Modal (tránh Microsoft chặn IP cloud gây chờ timeout 8s);
+        # Frontend tự phát giọng đọc tiếng Việt mượt qua Web Speech API (0 ms độ trễ server).
+        os.environ["TTS_ENABLED"] = "0"
         os.environ["OLLAMA_KEEP_ALIVE"] = "15m"
 
         # 1. Khởi chạy Ollama server ngầm trên GPU T4

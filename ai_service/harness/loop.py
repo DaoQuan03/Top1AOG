@@ -200,6 +200,23 @@ class Harness:
                 result = await self.store.call(call.name, call.arguments, session_id)
                 await log("TOOL_EXEC", call.name)
                 if call.name == "search_products" and not result.items:
+                    # Nếu LLM kéo theo `category` cũ từ lịch sử phiên (vd: 'Giày sneaker' cho brand='Logitech')
+                    # dù câu nói hiện tại KHÔNG hề nhắc tên danh mục nào, tự gỡ `category` thừa và tìm lại 1 lần.
+                    if call.arguments.get("brand") and call.arguments.get("category"):
+                        _cat_cue_pat = (
+                            r"(?i)\b(?:giày|giay|sneaker|áo|ao|thun|tai\s*nghe|điện\s*thoại|dien\s*thoai|"
+                            r"bàn\s*phím|ban\s*phim|phím|laptop|tủ\s*lạnh|tu\s*lanh|máy\s*giặt|may\s*giat|"
+                            r"đồng\s*hồ|dong\s*ho|tivi|tv|loa|chuột|chuot|quần|quan|váy|vay|balo|túi|tui)\b"
+                        )
+                        if not re.search(_cat_cue_pat, llm_text):
+                            clean_args = {k: v for k, v in call.arguments.items() if k != "category"}
+                            retry_res = await self.store.call("search_products", clean_args, session_id)
+                            if retry_res.items:
+                                call = ToolCallPayload(name="search_products", arguments=clean_args)
+                                result = retry_res
+                                await log("SELF_CORRECTION", "dropped_stale_category", "warning")
+
+                if call.name == "search_products" and not result.items:
                     suggested = list(result.suggested_brands or [])
                     hint_msg = result.hint
                     # Cầu nối LLM <-> Search: nếu LLM lỡ cắt rơi cụm tên hãng bị ASR đọc lệch (vd: 'lô di tích')
