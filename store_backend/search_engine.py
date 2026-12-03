@@ -59,6 +59,7 @@ _GENERIC_SEARCH_TOKENS = {
     "giup", "ho", "cai", "chiec", "doi", "loai", "thuong", "hieu",
     "vai", "cotton", "mat", "me", "day", "da", "mua", "he", "nhe", "ben", "em", "chong", "nuoc", "on",
     "switch", "blue", "brown", "red", "review", "shopeepay", "cod", "card",
+    "ap", "ma", "voucher", "giam", "khuyen", "mai", "thanh", "toan", "them", "xoa", "sua", "huy", "don", "gio", "dat", "chot", "pin", "nhat",
 }
 
 
@@ -380,9 +381,11 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
         updated = card_ctx_pat.sub(r"\1Card", updated)
         fixes.append((raw_card, "Card"))
 
-    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (review, sneaker, Red/Brown/Blue Switch)
+    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (voucher, review, sneaker, Red/Brown/Blue Switch)
     _sw_tail = r"(?:[sx][ơờoô]?\s*(?:uýt|quýt|uých|wít|vít|uít|ít)|suýt|xuýt|quýt|switch)"
     en_patterns = (
+        (re.compile(r"(?i)\b(?:vô|vâu|vo|vau|bô)\s*(?:ch[ơờởớ]|tr[ơờởớ])\b"), "voucher"),
+        (re.compile(r"(?i)\b(?:áp|ắp)\s+(?:mà|má|ma)(?=\s+(?:voucher|giảm|khuyến|tốt|cho|vào|đơn|giỏ|$|[.,!?]))"), "áp mã"),
         (re.compile(r"(?i)\b(?:ri\s*viu|rì\s*viu)\b"), "review"),
         (re.compile(r"(?i)\b(?:sờ\s*ních\s*cơ|ních\s*cơ|snick\s*cơ)\b"), "sneaker"),
         (re.compile(rf"(?i)\b(?:b[ơờa]?\s*r[aoâu][ou]?|brown|brao|rao)\s+{_sw_tail}\b"), "Brown Switch"),
