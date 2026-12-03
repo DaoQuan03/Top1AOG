@@ -218,7 +218,9 @@ export class VoiceDockView {
       utter.rate = 1.05;
       const voices = window.speechSynthesis.getVoices() || [];
       const viVoice = voices.find((v) => (v.lang || "").toLowerCase().startsWith("vi"));
-      if (viVoice) utter.voice = viVoice;
+      // Chỉ phát Web Speech fallback khi thiết bị có sẵn gói giọng tiếng Việt thật (tránh giọng tiếng Anh đọc chữ Việt)
+      if (!viVoice) return;
+      utter.voice = viVoice;
       this.state = "speaking";
       this.render();
       utter.onend = () => {

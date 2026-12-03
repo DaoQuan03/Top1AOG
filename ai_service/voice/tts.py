@@ -55,29 +55,79 @@ class VoiceTTSService:
         digest = hashlib.sha256(f"{voice}|{rate}|{text.strip()}".encode("utf-8")).hexdigest()[:24]
         return self.cache_dir / f"tts_{digest}.mp3"
 
+    @staticmethod
+    def _split_tts_chunks(text: str, max_chars: int = 180) -> list[str]:
+        """Tách câu dài thành các đoạn <= 180 ký tự theo dấu câu/khoảng trắng cho Google TTS tiếng Việt."""
+        if len(text) <= max_chars:
+            return [text]
+        chunks: list[str] = []
+        remaining = text.strip()
+        while remaining:
+            if len(remaining) <= max_chars:
+                chunks.append(remaining)
+                break
+            cut = -1
+            for sep in (". ", "! ", "? ", "; ", ", ", " "):
+                pos = remaining.rfind(sep, 0, max_chars)
+                if pos > 20:
+                    cut = pos + len(sep)
+                    break
+            if cut <= 0:
+                cut = max_chars
+            chunks.append(remaining[:cut].strip())
+            remaining = remaining[cut:].strip()
+        return [c for c in chunks if c]
+
+    async def _synthesize_gtts_vi(self, text: str, timeout_sec: float = 3.5) -> bytes:
+        """Tổng hợp giọng nữ tiếng Việt MP3 qua Google Translate TTS (không bị chặn IP cloud như Edge-TTS)."""
+        import httpx
+
+        parts = self._split_tts_chunks(text, max_chars=180)
+        out: list[bytes] = []
+        async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=True) as client:
+            for part in parts:
+                resp = await client.get(
+                    "https://translate.google.com/translate_tts",
+                    params={"ie": "UTF-8", "client": "tw-ob", "tl": "vi", "q": part},
+                    headers={"User-Agent": "Mozilla/5.0"},
+                )
+                resp.raise_for_status()
+                if len(resp.content) < 256:
+                    raise RuntimeError("Google TTS trả về audio rỗng.")
+                out.append(resp.content)
+        return b"".join(out)
+
     async def synthesize_async(
         self,
         text: str,
         voice: Optional[str] = None,
         rate: Optional[str] = None,
     ) -> bytes:
-        import edge_tts  # type: ignore
-
         clean_text = text.strip()
         if not clean_text:
             raise ValueError("Nội dung text truyền vào TTS không được rỗng.")
 
+        provider = os.getenv("TTS_PROVIDER", "auto").strip().lower()
         use_voice = voice or self.default_voice
         use_rate = rate or self.default_rate
-        # Edge-TTS v7.3.1 có thể từ chối rate âm trên giọng vi-VN -> fallback về "+0%"
         if use_rate.startswith("-"):
             use_rate = "+0%"
 
-        cache_file = self._cache_file_for(clean_text, use_voice, use_rate)
+        cache_voice = f"{provider}:{use_voice}" if provider == "gtts" else use_voice
+        cache_file = self._cache_file_for(clean_text, cache_voice, use_rate)
         if cache_file.exists() and cache_file.stat().st_size > 256:
             return cache_file.read_bytes()
 
         timeout_sec = float(os.getenv("TTS_TIMEOUT_SECONDS", "4.0"))
+
+        # Chế độ gtts ưu tiên (cho Modal/cloud nơi Microsoft chặn WebSocket Edge-TTS)
+        if provider == "gtts":
+            audio_bytes = await self._synthesize_gtts_vi(clean_text, timeout_sec=timeout_sec)
+            cache_file.write_bytes(audio_bytes)
+            return audio_bytes
+
+        import edge_tts  # type: ignore
+
         last_err: Optional[Exception] = None
         for attempt in range(1, 3):
             try:
@@ -101,7 +151,16 @@ class VoiceTTSService:
                 if attempt < 2:
                     await asyncio.sleep(0.3)
 
-        raise RuntimeError(f"Tổng hợp TTS thất bại sau 2 lần thử: {last_err}")
+        # Fallback tự động sang giọng tiếng Việt Google TTS nếu Edge-TTS bị chặn mạng
+        if provider != "edge":
+            try:
+                audio_bytes = await self._synthesize_gtts_vi(clean_text, timeout_sec=timeout_sec)
+                cache_file.write_bytes(audio_bytes)
+                return audio_bytes
+            except Exception as g_exc:
+                last_err = g_exc
+
+        raise RuntimeError(f"Tổng hợp TTS thất bại: {last_err}")
 
     def synthesize(
         self,
