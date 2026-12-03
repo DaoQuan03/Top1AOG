@@ -76,6 +76,7 @@ phrase_replacements:
   "áo thùng": "áo thun"
   "bàn phiếm": "bàn phím"
   "tay nghe": "tai nghe"
+  "tay nghề": "tai nghe"
   "cơ logic": "cơ Logitech"
 
 # 2. Phiên âm tên hãng / từ tiếng Anh hay bị ASR nghe nhầm (phủ đủ 12 hãng + dòng SP + thanh toán)
@@ -182,11 +183,13 @@ brand_mishearings:
   "dây bi eo": "JBL"
   "dây bi en": "JBL"
   "j bi eo": "JBL"
+  "j bl": "JBL"
   "gbl": "JBL"
   "jpl": "JBL"
 
   # --- 7. Xiaomi ---
   "xi ao mi": "Xiaomi"
+  "xe ô mi": "Xiaomi"
   "sao mi": "Xiaomi"
   "xao mi": "Xiaomi"
   "sao mỳ": "Xiaomi"

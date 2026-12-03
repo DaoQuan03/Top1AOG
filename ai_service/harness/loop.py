@@ -330,6 +330,17 @@ class Harness:
                                     f"checkout_slots_resolved: {resolved_chk['payment_method']}, {resolved_chk['address_label']}",
                                     "warning",
                                 )
+                        # Nếu người dùng yêu cầu áp mã giảm giá tự động tốt nhất (không đọc mã cụ thể) nhưng LLM chỉ trả lời bằng text thay vì gọi apply_vouchers
+                        if isinstance(call, str):
+                            low_u = llm_text.lower()
+                            has_explicit_code = bool(re.search(r"\b(?:freeship30k|giam10pt|tech200k|fashion50k|vip15pt|newuser25k)\b", low_u))
+                            if (
+                                not has_explicit_code
+                                and any(k in low_u for k in ("áp mã", "voucher", "mã giảm giá"))
+                                and any(k in low_u for k in ("tốt nhất", "tự động", "tối ưu", "auto"))
+                            ):
+                                call = ToolCallPayload(name="apply_vouchers", arguments={"auto_best": True})
+                                await log("SELF_CORRECTION", "resolved_auto_best_voucher", "warning")
                     if isinstance(call, str) and state.pending_action is not None:
                         pcall = state.pending_action.tool_call
                         if pcall.name == "manage_cart" and pcall.arguments.get("action") in ("add", "update"):
@@ -344,6 +355,29 @@ class Harness:
                                     call = ToolCallPayload(name="manage_cart", arguments=new_args)
                                     await log("SELF_CORRECTION", f"merged_pending_variants: {merged_vars}", "warning")
                     if isinstance(call, str):
+                        # Nếu LLM hỏi chọn biến thể (color/size/switch/storage) bằng text thuần mà chưa đặt pending_action,
+                        # lưu lại pending_action manage_cart(add) theo sản phẩm người dùng vừa chọn để lượt trả lời sau khớp 100%.
+                        if (
+                            state.pending_action is None
+                            and state.last_viewed_products
+                            and call.endswith("?")
+                            and any(k in call.lower() for k in ("color", "size", "switch", "storage", "màu", "kích cỡ", "phân loại"))
+                        ):
+                            m_idx = re.search(r"(?:số|thứ|#)\s*(\d+)", llm_text.lower())
+                            idx_choice = int(m_idx.group(1)) if m_idx else (1 if any(k in llm_text.lower() for k in ("đầu tiên", "thứ nhất")) else None)
+                            if idx_choice is not None and 1 <= idx_choice <= len(state.last_viewed_products):
+                                target_p = state.last_viewed_products[idx_choice - 1]
+                                pre_vars = _extract_variants_for_product(llm_text, target_p.variants)
+                                pending_call = ToolCallPayload(
+                                    name="manage_cart",
+                                    arguments={
+                                        "action": "add",
+                                        "product_id": target_p.product_id,
+                                        "quantity": 1,
+                                        **({"variants": pre_vars} if pre_vars else {}),
+                                    },
+                                )
+                                return await clarify(call, pending_call)
                         if call.endswith("?") or state.pending_action:
                             return await clarify(call)
                         state.clarify_count = 0
@@ -355,8 +389,8 @@ class Harness:
                     cart_result = await self.store.call("manage_cart", {"action": "view"}, session_id)
                     state.cart = cart_result.cart
                 call, product = await validate_tool(call, state, self.store)
-                # Nếu manage_cart(add/update) còn thiếu biến thể nhưng người dùng đã nói (vd: 'đỏ'/'xanh'/'nâu' cho switch)
-                # hoặc đã chọn một phần ở pending_action trước đó -> hợp nhất tự động và reset clarify_count khi có tiến triển.
+                # Hợp nhất biến thể: luôn ưu tiên giá trị hợp lệ (không để LLM ghi đè 'color: Xanh' sai lên 'color: Trắng'
+                # khi người dùng nói 'xanh'/'đỏ'/'nâu' để chọn switch bàn phím!)
                 if call.name == "manage_cart" and call.arguments.get("action") in ("add", "update") and product and product.variants:
                     cur_v = dict(call.arguments.get("variants") or {})
                     prev_v = {}
@@ -367,15 +401,20 @@ class Harness:
                     ):
                         prev_v = dict(state.pending_action.tool_call.arguments.get("variants") or {})
                     spoken_v = _extract_variants_for_product(llm_text, product.variants)
-                    merged_v = {**prev_v, **spoken_v, **cur_v}
-                    # Nếu Qwen bỏ trống 1 field mà người dùng vừa nói trong llm_text (vd: 'đỏ' -> 'Red Switch'), điền bổ sung
-                    for k_sv, v_sv in spoken_v.items():
-                        if not merged_v.get(k_sv) or merged_v.get(k_sv) not in product.variants.get(k_sv, []):
-                            merged_v[k_sv] = v_sv
+                    # Bắt đầu từ prev_v + spoken_v, chỉ giữ giá trị từ cur_v nếu nó thực sự hợp lệ với product.variants
+                    valid_cur_v = {
+                        k: v for k, v in cur_v.items()
+                        if k in product.variants and v in product.variants[k]
+                    }
+                    merged_v = {**prev_v, **valid_cur_v, **spoken_v}
+                    # Giữ lại lỗi invalid thật (vd color='Vàng' khi người dùng cố tình chọn màu không tồn tại) nếu không có lựa chọn hợp lệ thay thế
+                    for k_bad, v_bad in cur_v.items():
+                        if k_bad not in merged_v and not (k_bad == "color" and "switch" in product.variants and "switch" in merged_v):
+                            merged_v[k_bad] = v_bad
                     if merged_v != cur_v:
                         call = ToolCallPayload(name=call.name, arguments={**call.arguments, "variants": merged_v})
                         call, product = await validate_tool(call, state, self.store)
-                        if len(merged_v) > len(prev_v):
+                        if len([k for k, v in merged_v.items() if v in product.variants.get(k, [])]) > len(prev_v):
                             state.clarify_count = 0
                 await log("VALIDATOR", "valid")
                 guard = self.guardrail.check(call, state, product)

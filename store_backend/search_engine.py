@@ -366,7 +366,7 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
                     continue
                 raw_span = updated[sl[0][1] : sl[-1][2]]
                 score = float(fuzz.ratio(_vn_phonetic_key(raw_span), target_key))
-                cutoff = 74.0 if (n == 3 and first_norm.startswith(("s", "x", "c"))) else 78.0
+                cutoff = 70.0 if (n == 3 and first_norm.startswith(("s", "x", "c"))) else 78.0
                 if score >= cutoff and (best_sp is None or score > best_sp[0]):
                     best_sp = (score, sl[0][1], sl[-1][2], raw_span)
             if best_sp is not None:
