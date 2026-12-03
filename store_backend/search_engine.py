@@ -25,8 +25,16 @@ def _strip_accents(text: str) -> str:
 
 
 _FTS_STOPWORDS = {
-    "co", "gia", "cac", "cai", "chiec", "doi", "cho", "minh", "to", "ho",
+    "co", "gia", "cac", "nhung", "cai", "chiec", "doi", "cho", "minh", "to", "toi", "ter", "ho",
     "duoi", "tren", "tam", "khoang", "den",
+    "san", "pham", "cua", "hang", "thuoc", "thuong", "hieu", "nhan",
+    "tim", "kiem", "xem", "lay", "mua", "tat", "ca", "loai", "nay", "kia",
+    "gi", "nao", "nhe", "nha", "giup", "voi", "chu",
+}
+
+_GENERIC_CATEGORY_PLACEHOLDERS = {
+    "san pham", "cac san pham", "tat ca", "tat ca san pham",
+    "all", "do", "hang", "hang hoa", "mat hang", "moi thu", "sản phẩm",
 }
 
 
@@ -269,6 +277,8 @@ def _suggest_brands(
     probe_terms: List[str] = []
     if brand_query and brand_query.strip():
         bq_joined = "".join(_strip_accents(brand_query).lower().split())
+        if bq_joined in _OUT_OF_CATALOG_BRANDS:
+            return []
         if bq_joined:
             probe_terms.append(bq_joined)
         probe_terms.extend(_extract_brand_probe_ngrams(brand_query))
@@ -682,13 +692,15 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
         use_fts = bool(fts_query)
 
         if args.category and args.category.strip():
-            resolved_cat, cat_matched = _resolve_canonical_category(conn, args.category)
-            if cat_matched:
-                where_clauses.append("LOWER(p.category) = LOWER(?)")
-                params.append(resolved_cat)
-            else:
-                where_clauses.append("LOWER(p.category) LIKE LOWER(?)")
-                params.append(f"%{resolved_cat}%")
+            cat_norm_check = " ".join(_strip_accents(args.category.strip().lower()).split())
+            if cat_norm_check not in _GENERIC_CATEGORY_PLACEHOLDERS:
+                resolved_cat, cat_matched = _resolve_canonical_category(conn, args.category)
+                if cat_matched:
+                    where_clauses.append("LOWER(p.category) = LOWER(?)")
+                    params.append(resolved_cat)
+                else:
+                    where_clauses.append("LOWER(p.category) LIKE LOWER(?)")
+                    params.append(f"%{resolved_cat}%")
 
         if args.min_price is not None:
             where_clauses.append("p.price >= ?")
