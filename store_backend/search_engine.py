@@ -315,6 +315,14 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
     updated = text
     fixes: List[Tuple[str, str]] = []
 
+    # 0. Sửa lỗi mở đầu câu hay bị PhoWhisper nghe nhầm ('phim cho tở', 'tim chú tở' -> 'tìm cho tớ')
+    lead_pat = re.compile(r"(?i)^\s*(?:phim|tim|tìm)\s+(?:chú|cho|chó)\s+(?:tở|tờ|tới|tơ|tớ)\b")
+    m_lead = lead_pat.search(updated)
+    if m_lead and m_lead.group(0).strip().lower() != "tìm cho tớ":
+        raw_lead = m_lead.group(0).strip()
+        updated = lead_pat.sub("tìm cho tớ", updated, count=1)
+        fixes.append((raw_lead, "tìm cho tớ"))
+
     # 1. Sửa lỗi sai dấu phổ biến của cụm "giỏ hàng" khi dùng PhoWhisper
     cart_pat = re.compile(r"(?i)\b(?:gió\s+hàng|giỏ\s+hang|giỏ\s+an|nhỏ\s+hàng|vỏ\s+hàng)\b")
     m_cart = cart_pat.search(updated)
@@ -626,28 +634,45 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
             brand_fillers = {
                 "san", "pham", "hang", "cua", "thuong", "hieu", "thuoc", "nhan",
                 "cac", "nhung", "tim", "kiem", "xem", "cho", "minh", "to", "toi",
-                "ter", "loai", "do", "ben", "nha", "tu", "nay", "kia", "moi", "tat", "ca",
+                "ter", "chu", "em", "anh", "chi", "gi", "nao", "di",
+                "loai", "do", "ben", "nha", "tu", "nay", "kia", "moi", "tat", "ca",
                 "nhe", "voi", "giup", "ho",
             }
+            protected_product_tokens = (
+                _OOC_PRODUCT_TOKENS
+                | {
+                    "tai", "nghe", "giay", "sneaker", "ao", "thun", "dien", "thoai",
+                    "ban", "phim", "co", "sac", "cap", "op", "chuot", "loa",
+                    "iphone", "ipad", "macbook", "airpods", "galaxy", "redmi",
+                }
+            )
+            raw_kw_tokens = re.findall(r"[0-9A-Za-zÀ-ỹ]+", effective_keyword)
             rem_tokens = []
-            for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", effective_keyword):
+            for idx_tok, tok in enumerate(raw_kw_tokens):
                 t_norm = _strip_accents(tok.lower())
                 if t_norm == brand_norm or t_norm in brand_fillers:
                     continue
-                # Loại cả từ đơn đọc lệch âm của chính brand đang lọc (vd: 'sunny'/'sunni' khi brand='Sony')
-                t_pk = _brand_phonetic_key(tok)
-                if len(t_norm) >= 3 and any(
-                    max(float(fuzz.ratio(t_norm, a)), float(fuzz.ratio(t_pk, apk))) >= 75.0
-                    for a, apk in zip(brand_anchors, brand_anchor_pks)
-                ):
+                # Loại chữ 'phim' đứng lẻ do ASR nghe nhầm 'tìm' (nhưng giữ nguyên nếu đi sau 'bàn' trong 'bàn phím')
+                if t_norm == "phim" and (idx_tok == 0 or _strip_accents(raw_kw_tokens[idx_tok - 1].lower()) != "ban"):
                     continue
+                # Loại cả từ đơn đọc lệch âm của chính brand đang lọc (khớp cùng ngưỡng 55/62 của _suggest_brands,
+                # vd: 'rooney'/'sunny'/'sunni' khi brand='Sony'), nhưng tuyệt đối không động vào từ danh mục/ngoài kho.
+                if len(t_norm) >= 3 and t_norm not in protected_product_tokens:
+                    t_pk = _brand_phonetic_key(tok)
+                    raw_match = float(fuzz.ratio(t_norm, brand_norm)) >= 55.0
+                    phon_match = any(
+                        max(float(fuzz.ratio(t_norm, a)), float(fuzz.ratio(t_pk, apk))) >= 62.0
+                        for a, apk in zip(brand_anchors, brand_anchor_pks)
+                    )
+                    if raw_match or phon_match:
+                        continue
                 rem_tokens.append(tok)
             # Nếu cụm còn lại chính là cách đọc đa âm tiết của brand đang lọc (vd: 'lỗ di tích' ~ 'Logitech'), bỏ khỏi FTS5
-            if rem_tokens:
+            if rem_tokens and not any(_strip_accents(t.lower()) in protected_product_tokens for t in rem_tokens):
                 joined_rem = "".join(_strip_accents(t.lower()) for t in rem_tokens)
                 joined_pk = _brand_phonetic_key(" ".join(rem_tokens))
                 if fuzz.ratio(joined_rem, brand_norm) >= 55.0 or any(
-                    max(float(fuzz.ratio(joined_rem, a)), float(fuzz.ratio(joined_pk, apk))) >= 74.0
+                    max(float(fuzz.ratio(joined_rem, a)), float(fuzz.ratio(joined_pk, apk))) >= 62.0
                     for a, apk in zip(brand_anchors, brand_anchor_pks)
                 ):
                     rem_tokens = []
@@ -761,7 +786,7 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
                 hint = (
                     f"Không tìm thấy sản phẩm khớp với '{queried}'. "
                     f"Gợi ý các thương hiệu gần giống trong kho: {', '.join(suggested_brands)}. "
-                    "Hãy thử gọi lại search_products với tên hãng gợi ý."
+                    "Hãy gọi lại search_products với brand là tên hãng gợi ý và bỏ từ khóa bị lỗi phiên âm."
                 )
             else:
                 hint = "Không tìm thấy sản phẩm phù hợp với bộ lọc hiện tại. Hãy thử nới lỏng khoảng giá hoặc khu vực."
