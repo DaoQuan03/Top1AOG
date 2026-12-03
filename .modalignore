@@ -1,0 +1,16 @@
+.git/
+.venv/
+venv/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+.cache/
+data/
+models/
+*.zip
+*.m4a
+.env
+*.db-wal
+*.db-shm
+REPORT_REAL_VOICE_TEST.md
+REPORT_PHOWHISPER_BENCHMARK.md

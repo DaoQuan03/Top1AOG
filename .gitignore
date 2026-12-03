@@ -24,8 +24,12 @@ venv/
 .env
 .env.*
 !.env.example
+.modal.toml
 .cache/
 models/
+*.m4a
+data/live_test_trace.jsonl
+data/asr_eval/*.json
 /data_pipeline/llm_data/outputs/
 /data_pipeline/llm_data/datasets/
 /data_pipeline/llm_data/reports/
