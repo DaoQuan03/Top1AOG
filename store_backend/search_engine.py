@@ -60,6 +60,7 @@ _GENERIC_SEARCH_TOKENS = {
     "vai", "cotton", "mat", "me", "day", "da", "mua", "he", "nhe", "ben", "em", "chong", "nuoc", "on",
     "switch", "blue", "brown", "red", "review", "shopeepay", "cod", "card",
     "ap", "ma", "voucher", "giam", "khuyen", "mai", "thanh", "toan", "them", "xoa", "sua", "huy", "don", "gio", "dat", "chot", "pin", "nhat",
+    "ve", "cong", "ty", "nha", "rieng", "giao", "hoa", "toc", "tiet", "nhanh",
 }
 
 
@@ -424,10 +425,15 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
             fixes.append((m_en.group(0), repl))
             updated = pat.sub(repl, updated)
 
-    # 5. Chuẩn hóa 12 thương hiệu đa âm tiết từ DB
-    updated, brand_fix = resolve_phonetic_brand_in_text(updated)
-    if brand_fix:
-        fixes.append(brand_fix)
+    # 5. Chuẩn hóa 12 thương hiệu từ DB (bỏ qua các câu thao tác thanh toán/giao hàng/áp mã/hủy đơn để không bao giờ sửa nhầm 'về công ty' -> 'Keychron')
+    low_u = updated.lower()
+    is_non_search_action = any(
+        k in low_u for k in ("thanh toán", "chốt đơn", "giao hàng", "giao nhanh", "hỏa tốc", "tiết kiệm", "nhà riêng", "công ty", "áp mã", "voucher", "hủy đơn")
+    ) and not any(k in low_u for k in ("tìm", "hãng", "hạng", "thương hiệu"))
+    if not is_non_search_action:
+        updated, brand_fix = resolve_phonetic_brand_in_text(updated)
+        if brand_fix:
+            fixes.append(brand_fix)
 
     return updated, fixes
 
