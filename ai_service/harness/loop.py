@@ -189,6 +189,7 @@ class Harness:
         started = time.perf_counter()
         state = self.states.get(session_id)
         steps = []
+        remembered_text = text
 
         async def event(kind, payload):
             if emit:
@@ -200,7 +201,7 @@ class Harness:
             await event(WSEventType.SHOW_HARNESS_STEP, entry.model_dump(mode="json"))
 
         async def finish(reply, status="done"):
-            self.states.remember(state, text, reply)
+            self.states.remember(state, remembered_text, reply)
             return AgentTurnResponse(
                 session_id=session_id, asr=asr, reply_text=reply, status=status,
                 steps=steps, latency_ms=int((time.perf_counter() - started) * 1000),
@@ -285,6 +286,7 @@ class Harness:
             resolved_text, entity_fixes = resolve_phonetic_entities_in_text(text)
             if entity_fixes:
                 llm_text = resolved_text
+                remembered_text = llm_text
                 summary = ", ".join(f"'{a}' -> '{b}'" for a, b in entity_fixes)
                 await log("SELF_CORRECTION", f"phonetic_entities: {summary}", "warning")
         except Exception:
@@ -302,25 +304,23 @@ class Harness:
                 call = parse_output(raw)
                 await log("LLM", "tool_call" if isinstance(call, ToolCallPayload) else "reply")
                 if isinstance(call, str):
-                    # Chặn ảo giác LLM báo "giỏ hàng trống" hoặc đếm nhầm số dòng thay vì tổng quantity khi giỏ đang có hàng
                     if state.cart.items:
                         reply_low = call.lower()
-                        total_qty = sum(item.quantity for item in state.cart.items)
-                        if "giỏ hàng" in reply_low and any(
-                            k in reply_low for k in ("trống", "chưa có sản phẩm", "không có sản phẩm")
+                        low_u = llm_text.lower()
+                        # 1. Ưu tiên xử lý yêu cầu áp mã tự động tốt nhất nếu LLM chỉ nói miệng hoặc ảo giác giỏ trống
+                        has_explicit_code = bool(re.search(r"\b(?:freeship30k|giam10pt|tech200k|fashion50k|vip15pt|newuser25k)\b", low_u))
+                        if (
+                            not has_explicit_code
+                            and any(k in low_u for k in ("áp mã", "voucher", "mã giảm giá"))
+                            and any(k in low_u for k in ("tốt nhất", "tự động", "tối ưu", "auto"))
                         ):
-                            await log("GUARDRAIL", "blocked_empty_cart_hallucination", "warning")
-                            safe_reply = (
-                                f"Giỏ hàng hiện đang có {total_qty} sản phẩm "
-                                f"(tổng tạm tính {state.cart.final_total:,} đồng). "
-                                "Bạn muốn thanh toán toàn bộ bằng COD, ShopeePay hay Card?"
-                            )
-                            return await clarify(safe_reply)
-                        m_cnt = re.search(r"(giỏ hàng(?:\s+hiện)?(?:\s+đang)?\s+có\s+)(\d+)(\s+sản phẩm)", call, flags=re.IGNORECASE)
-                        if m_cnt and int(m_cnt.group(2)) != total_qty:
-                            call = call[: m_cnt.start(2)] + str(total_qty) + call[m_cnt.end(2) :]
-                        if call.endswith("?") and any(
-                            k in reply_low for k in ("địa chỉ", "thanh toán", "giao hàng", "cod", "shopeepay", "card")
+                            call = ToolCallPayload(name="apply_vouchers", arguments={"auto_best": True})
+                            await log("SELF_CORRECTION", "resolved_auto_best_voucher", "warning")
+
+                        # 2. Hợp nhất đủ phương thức thanh toán + địa chỉ nếu người dùng đã nói rõ (kể cả qua 2 lượt)
+                        #    dù LLM hỏi lặp, nói trần thuật ("đang chuẩn bị giao...") hay ảo giác giỏ trống.
+                        if isinstance(call, str) and any(
+                            k in reply_low for k in ("địa chỉ", "thanh toán", "giao hàng", "chuẩn bị", "giỏ hàng", "cod", "shopeepay", "card")
                         ):
                             resolved_chk = _resolve_active_checkout_slots(llm_text, state.history)
                             if resolved_chk is not None:
@@ -330,17 +330,23 @@ class Harness:
                                     f"checkout_slots_resolved: {resolved_chk['payment_method']}, {resolved_chk['address_label']}",
                                     "warning",
                                 )
-                        # Nếu người dùng yêu cầu áp mã giảm giá tự động tốt nhất (không đọc mã cụ thể) nhưng LLM chỉ trả lời bằng text thay vì gọi apply_vouchers
+
+                        # 3. Chặn ảo giác LLM báo "giỏ hàng trống" hoặc đếm nhầm số dòng thay vì tổng quantity
                         if isinstance(call, str):
-                            low_u = llm_text.lower()
-                            has_explicit_code = bool(re.search(r"\b(?:freeship30k|giam10pt|tech200k|fashion50k|vip15pt|newuser25k)\b", low_u))
-                            if (
-                                not has_explicit_code
-                                and any(k in low_u for k in ("áp mã", "voucher", "mã giảm giá"))
-                                and any(k in low_u for k in ("tốt nhất", "tự động", "tối ưu", "auto"))
+                            total_qty = sum(item.quantity for item in state.cart.items)
+                            if "giỏ hàng" in reply_low and any(
+                                k in reply_low for k in ("trống", "chưa có sản phẩm", "không có sản phẩm")
                             ):
-                                call = ToolCallPayload(name="apply_vouchers", arguments={"auto_best": True})
-                                await log("SELF_CORRECTION", "resolved_auto_best_voucher", "warning")
+                                await log("GUARDRAIL", "blocked_empty_cart_hallucination", "warning")
+                                safe_reply = (
+                                    f"Giỏ hàng hiện đang có {total_qty} sản phẩm "
+                                    f"(tổng tạm tính {state.cart.final_total:,} đồng). "
+                                    "Bạn muốn thanh toán toàn bộ bằng COD, ShopeePay hay Card?"
+                                )
+                                return await clarify(safe_reply)
+                            m_cnt = re.search(r"(giỏ hàng(?:\s+hiện)?(?:\s+đang)?\s+có\s+)(\d+)(\s+sản phẩm)", call, flags=re.IGNORECASE)
+                            if m_cnt and int(m_cnt.group(2)) != total_qty:
+                                call = call[: m_cnt.start(2)] + str(total_qty) + call[m_cnt.end(2) :]
                     if isinstance(call, str) and state.pending_action is not None:
                         pcall = state.pending_action.tool_call
                         if pcall.name == "manage_cart" and pcall.arguments.get("action") in ("add", "update"):
