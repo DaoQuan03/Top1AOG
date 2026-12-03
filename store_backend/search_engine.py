@@ -343,21 +343,30 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
         updated = cart_pat.sub("giỏ hàng", updated)
         fixes.append((raw_c, "giỏ hàng"))
 
-    # 2. Chuẩn hóa phương thức thanh toán: ShopeePay (bằng khóa ngữ âm đa từ, không hardcode từng biến thể)
+    # 2. Chuẩn hóa phương thức thanh toán: ShopeePay (bằng khóa ngữ âm đa từ + viết tắt 'sáu pp')
+    if "shopeepay" not in updated.lower():
+        pp_pat = re.compile(r"(?i)\b(?:sáu|số|sốp|shop)\s*p\.?\s*p\.?\b")
+        m_pp = pp_pat.search(updated)
+        if m_pp:
+            fixes.append((m_pp.group(0), "ShopeePay"))
+            updated = pp_pat.sub("ShopeePay", updated)
+
     if "shopeepay" not in updated.lower():
         tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[0-9A-Za-zÀ-ỹ]+", updated)]
         target_key = _vn_phonetic_key("ShopeePay")  # "sopipay"
-        # Ưu tiên thay trọn cụm 3 từ (vd: 'shop bi bạch', 'sốc bi bay') trước khi rơi về 2 từ ('bi bay') để không để thừa từ rác
+        # Ưu tiên thay trọn cụm 3 từ (vd: 'shop bi bạch', 'sốc bi bay', 'só pi pi') trước khi rơi về 2 từ ('bi bay')
         _sp_skip_first = {"bang", "qua", "voi", "la", "toan", "mua", "tra", "dung", "chon", "cua", "cho"}
         best_sp = None
         for n in (3, 2):
             for i in range(len(tokens) - n + 1):
                 sl = tokens[i : i + n]
-                if _strip_accents(sl[0][0].lower()) in _sp_skip_first:
+                first_norm = _strip_accents(sl[0][0].lower())
+                if first_norm in _sp_skip_first:
                     continue
                 raw_span = updated[sl[0][1] : sl[-1][2]]
                 score = float(fuzz.ratio(_vn_phonetic_key(raw_span), target_key))
-                if score >= 78.0 and (best_sp is None or score > best_sp[0]):
+                cutoff = 74.0 if (n == 3 and first_norm.startswith(("s", "x", "c"))) else 78.0
+                if score >= cutoff and (best_sp is None or score > best_sp[0]):
                     best_sp = (score, sl[0][1], sl[-1][2], raw_span)
             if best_sp is not None:
                 break
@@ -366,7 +375,7 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
             updated = updated[:st] + "ShopeePay" + updated[en:]
             fixes.append((raw_sp, "ShopeePay"))
 
-    # 3. Chuẩn hóa COD (đọc rời C-O-D: 'xe ô đê', 'xi ô đi', 'xê ô đê') và Card (sau ngữ cảnh thanh toán)
+    # 3. Chuẩn hóa COD ('xe ô đê', 'tiền mặt cót'/'bằng cót') và Card ('thẻ các'/'thể các'/'cạc'...)
     cod_pat = re.compile(r"(?i)\b(?:x[eêi]|c[eêi])\s*[oô]\s*[dđ][eêi]\b")
     m_cod = cod_pat.search(updated)
     if m_cod:
@@ -374,18 +383,35 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
         updated = cod_pat.sub("COD", updated)
         fixes.append((raw_cod, "COD"))
 
-    card_ctx_pat = re.compile(r"(?i)(\b(?:thanh\s+toán|trả)\s+(?:bằng|bâng|qua|thẻ)\s+)(cạc|cạt|cạch|cọt|cát)\b")
+    cod_ctx_pat = re.compile(r"(?i)(\b(?:tiền\s+mặt|thanh\s+toán\s+bằng|trả\s+bằng|bằng)\s+)(cót|cốt|cọt)\b")
+    m_cod2 = cod_ctx_pat.search(updated)
+    if m_cod2:
+        raw_cod2 = m_cod2.group(2)
+        updated = cod_ctx_pat.sub(r"\1COD", updated)
+        fixes.append((raw_cod2, "COD"))
+
+    card_ctx_pat = re.compile(r"(?i)(\b(?:thanh\s+toán|trả)\s+(?:bằng|bâng|qua)\s+)(?:(?:thẻ|thể)\s+)?(các|cạc|cạt|cạch|cọt|cát)\b")
     m_card = card_ctx_pat.search(updated)
     if m_card:
-        raw_card = m_card.group(2)
-        updated = card_ctx_pat.sub(r"\1Card", updated)
-        fixes.append((raw_card, "Card"))
+        raw_card = m_card.group(0)
+        updated = card_ctx_pat.sub(r"\1thẻ Card", updated)
+        fixes.append((raw_card, "thẻ Card"))
+    else:
+        card_simple_pat = re.compile(r"(?i)\b(?:thẻ|thể)\s+(các|cạc|cạt|cạch|cọt|cát)\b")
+        m_card2 = card_simple_pat.search(updated)
+        if m_card2:
+            fixes.append((m_card2.group(0), "thẻ Card"))
+            updated = card_simple_pat.sub("thẻ Card", updated)
 
-    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (voucher, review, sneaker, Red/Brown/Blue Switch)
+    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (voucher, size áo, review, sneaker, switch, giao nhanh)
     _sw_tail = r"(?:[sx][ơờoô]?\s*(?:uýt|quýt|uých|wít|vít|uít|ít)|suýt|xuýt|quýt|switch)"
     en_patterns = (
-        (re.compile(r"(?i)\b(?:vô|vâu|vo|vau|bô)\s*(?:ch[ơờởớ]|tr[ơờởớ])\b"), "voucher"),
+        (re.compile(r"(?i)\b(?:vô|vào|vâu|vo|vau|bô)\s*(?:ch[ơờởớ]|tr[ơờởớ])\b"), "voucher"),
         (re.compile(r"(?i)\b(?:áp|ắp)\s+(?:mà|má|ma)(?=\s+(?:voucher|giảm|khuyến|tốt|cho|vào|đơn|giỏ|$|[.,!?]))"), "áp mã"),
+        (re.compile(r"(?i)\b(?:size|sai|say|xai)\s+(?:em\s*m[ơờ]|m[ơờ])\b"), "size M"),
+        (re.compile(r"(?i)\b(?:size|sai|say|xai)\s+(?:e\s*l[ơờ]|l[ơờ])\b"), "size L"),
+        (re.compile(r"(?i)\b(?:size|sai|say|xai)\s+(?:ích\s*e?\s*l[ơờ]|x\s*l[ơờ])\b"), "size XL"),
+        (re.compile(r"(?i)\brau\s+nhanh\b"), "giao nhanh"),
         (re.compile(r"(?i)\b(?:ri\s*viu|rì\s*viu)\b"), "review"),
         (re.compile(r"(?i)\b(?:sờ\s*ních\s*cơ|ních\s*cơ|snick\s*cơ)\b"), "sneaker"),
         (re.compile(rf"(?i)\b(?:b[ơờa]?\s*r[aoâu][ou]?|brown|brao|rao)\s+{_sw_tail}\b"), "Brown Switch"),

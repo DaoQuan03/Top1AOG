@@ -123,14 +123,40 @@ def run_harness_turn(
             # Khớp địa chỉ mặc định "Nhà riêng" trong store_backend/routers/orders.py cho demo UI.
             state.default_address = "Nhà riêng"
 
-        # Đồng bộ giỏ hàng thực tế từ SQLite vào state.cart TRƯỚC khi gọi LLM (không sinh thêm tool_call mới),
-        # đảm bảo Qwen luôn thấy đúng sản phẩm kể cả khi người dùng thêm/sửa trực tiếp bằng nút trên UI.
+        # Đồng bộ giỏ hàng & trạng thái đơn/checkout thực tế từ SQLite TRƯỚC khi gọi LLM (< 1 ms):
+        # 1. Đảm bảo Qwen luôn thấy đúng giỏ hàng kể cả khi người dùng bấm nút trên UI.
+        # 2. Xóa pending_action checkout cũ ngay sau khi người dùng đã nhập PIN xác nhận thành công.
+        # 3. Nếu người dùng nói "hủy đơn vừa đặt" mà chưa đọc mã ORD..., tự nối mã đơn confirmed gần nhất của phiên.
+        effective_text = normalized_text
         try:
             from store_backend.database import db_session
-            from store_backend.routers import cart as cart_router
+            from store_backend.routers import cart as cart_router, orders as orders_router
 
             with db_session() as conn:
                 state.cart = cart_router.build_cart_state(conn, session_id)
+                orders_router.ensure_checkout_sessions_table(conn)
+
+                if state.pending_action and state.pending_action.checkout_session_id:
+                    chk_row = conn.execute(
+                        "SELECT status FROM checkout_sessions WHERE checkout_session_id = ?;",
+                        (state.pending_action.checkout_session_id,),
+                    ).fetchone()
+                    if chk_row is not None and chk_row["status"] != "pending_pin":
+                        state.pending_action = None
+                        state.clarify_count = 0
+
+                low_t = effective_text.lower()
+                if "hủy đơn" in low_t and "ord" not in low_t:
+                    ord_row = conn.execute(
+                        """
+                        SELECT order_id FROM orders
+                        WHERE session_id = ? AND status NOT IN ('cancelled', 'delivered')
+                        ORDER BY created_at DESC LIMIT 1;
+                        """,
+                        (session_id,),
+                    ).fetchone()
+                    if ord_row is not None:
+                        effective_text = f"{effective_text.rstrip('.!? ')} {ord_row['order_id']}."
         except Exception:
             pass
 
@@ -171,7 +197,7 @@ def run_harness_turn(
                 harness = Harness(active_llm, store, _STATES)
                 return await harness.run(
                     session_id,
-                    normalized_text,
+                    effective_text,
                     asr=asr_obj,
                     emit=_collect,
                 )
