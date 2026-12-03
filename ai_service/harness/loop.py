@@ -201,6 +201,11 @@ class Harness:
             await event(WSEventType.SHOW_HARNESS_STEP, entry.model_dump(mode="json"))
 
         async def finish(reply, status="done"):
+            if isinstance(reply, str):
+                # Ẩn tên tham số kỹ thuật (vd: (auto_best=true), (auto_best=false)) nếu LLM lỡ in ra câu nói với khách
+                reply = re.sub(r"\s*\(\s*auto_best\s*=\s*(?:true|false)\s*\)", "", reply, flags=re.IGNORECASE)
+                reply = re.sub(r"\bauto_best\s*=\s*(?:true|false)\b", "", reply, flags=re.IGNORECASE)
+                reply = re.sub(r"\s+([?.!,])", r"\1", re.sub(r"  +", " ", reply)).strip()
             self.states.remember(state, remembered_text, reply)
             return AgentTurnResponse(
                 session_id=session_id, asr=asr, reply_text=reply, status=status,
