@@ -58,6 +58,7 @@ _GENERIC_SEARCH_TOKENS = {
     "trieu", "nghin", "ngan", "dong", "khong", "nhe", "nha", "voi",
     "giup", "ho", "cai", "chiec", "doi", "loai", "thuong", "hieu",
     "vai", "cotton", "mat", "me", "day", "da", "mua", "he", "nhe", "ben", "em", "chong", "nuoc", "on",
+    "switch", "blue", "brown", "red", "review", "shopeepay", "cod", "card",
 }
 
 
@@ -379,13 +380,14 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
         updated = card_ctx_pat.sub(r"\1Card", updated)
         fixes.append((raw_card, "Card"))
 
-    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (review, sneaker, switch)
+    # 4. Một số từ khóa mua sắm tiếng Anh đọc phiên âm Việt (review, sneaker, Red/Brown/Blue Switch)
+    _sw_tail = r"(?:[sx][ơờoô]?\s*(?:uýt|quýt|uých|wít|vít|uít|ít)|suýt|xuýt|quýt|switch)"
     en_patterns = (
         (re.compile(r"(?i)\b(?:ri\s*viu|rì\s*viu)\b"), "review"),
         (re.compile(r"(?i)\b(?:sờ\s*ních\s*cơ|ních\s*cơ|snick\s*cơ)\b"), "sneaker"),
-        (re.compile(r"(?i)\b(?:bờ\s*rao\s*sờ\s*uýt|brao\s*switch)\b"), "Brown Switch"),
-        (re.compile(r"(?i)\b(?:rét\s*sờ\s*uýt|red\s*sờ\s*uýt)\b"), "Red Switch"),
-        (re.compile(r"(?i)\b(?:bờ\s*lu\s*sờ\s*uýt|blu\s*sờ\s*uýt)\b"), "Blue Switch"),
+        (re.compile(rf"(?i)\b(?:b[ơờa]?\s*r[aoâu][ou]?|brown|brao|rao)\s+{_sw_tail}\b"), "Brown Switch"),
+        (re.compile(rf"(?i)\b(?:r[eéèê][tc]|red|zét)\s+{_sw_tail}\b"), "Red Switch"),
+        (re.compile(rf"(?i)\b(?:b[ơờưùoô]?\s*l[uư][uơ]?|blue|blu)\s+{_sw_tail}\b"), "Blue Switch"),
     )
     for pat, repl in en_patterns:
         m_en = pat.search(updated)

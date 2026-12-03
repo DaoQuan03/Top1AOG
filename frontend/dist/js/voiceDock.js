@@ -636,7 +636,7 @@ export class VoiceDockView {
     if (submitClarifyBtn) {
       submitClarifyBtn.onclick = async () => {
         const chosen = Object.entries(this.selectedClarify)
-          .map(([k, v]) => `${k === "size" ? "size" : "màu"} ${v}`)
+          .map(([k, v]) => (k === "size" ? `size ${v}` : k === "color" ? `màu ${v}` : v))
           .join(" ");
         if (!chosen) {
           this.onError("Hãy chọn ít nhất một phân loại trước khi xác nhận.");
