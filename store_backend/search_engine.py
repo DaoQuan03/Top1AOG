@@ -49,6 +49,7 @@ _GENERIC_SEARCH_TOKENS = {
     "cho", "minh", "to", "mot", "hai", "ba", "duoi", "tren", "tu", "den",
     "trieu", "nghin", "ngan", "dong", "khong", "nhe", "nha", "voi",
     "giup", "ho", "cai", "chiec", "doi", "loai", "thuong", "hieu",
+    "vai", "cotton", "mat", "me", "day", "da", "mua", "he", "nhe", "ben", "em", "chong", "nuoc", "on",
 }
 
 
@@ -165,6 +166,95 @@ def _matches_variants(product_variants: Dict[str, List[str]], requested: Optiona
     return True
 
 
+_BRAND_PHONETIC_ANCHORS: Dict[str, Tuple[str, ...]] = {
+    "Sony": ("sony", "soni"),
+    "Apple": ("apple", "appo", "eppo"),
+    "Samsung": ("samsung", "samsun"),
+    "Logitech": ("logitech", "loditech", "loditich"),
+    "JBL": ("jbl", "dibieo", "gibieo", "dibien", "gaybieo"),
+    "Xiaomi": ("xiaomi", "saomi", "siomi"),
+    "Keychron": ("keychron", "kichon", "keichon", "kichron"),
+    "Nike": ("nike", "naiki", "naike"),
+    "Adidas": ("adidas", "adidat"),
+    "Puma": ("puma", "fuma", "poma"),
+    "Uniqlo": ("uniqlo", "unilo", "unicolo"),
+    "Coolmate": ("coolmate", "kunmet", "conmet", "khungmet"),
+}
+
+_PRODUCT_LINE_TO_BRAND: Dict[str, str] = {
+    "iphone": "Apple",
+    "aiphon": "Apple",
+    "ipad": "Apple",
+    "macbook": "Apple",
+    "airpods": "Apple",
+    "airpod": "Apple",
+    "galaxy": "Samsung",
+    "redmi": "Xiaomi",
+    "poco": "Xiaomi",
+}
+
+_OUT_OF_CATALOG_BRANDS = {
+    "dell", "casio", "lg", "asus", "acer", "hp", "lenovo", "msi",
+    "oppo", "vivo", "realme", "huawei", "honor", "nokia", "oneplus", "google", "pixel",
+    "gucci", "zara", "hm", "converse", "vans", "skechers", "fila", "lacoste",
+    "mizuno", "asics", "reebok", "dior", "chanel", "hermes", "prada", "balenciaga",
+    "anker", "razer", "corsair", "steelseries", "akko", "dareu", "edra", "aula",
+    "canon", "nikon", "fujifilm", "panasonic", "toshiba", "sharp", "electrolux",
+    "philips", "bose", "marshall", "sennheiser", "beats", "jabra", "soundpeats",
+    "baseus", "ugreen", "sandisk", "kingston", "rolex", "seiko", "citizen", "orient",
+}
+
+_OOC_PRODUCT_TOKENS = {
+    "laptop", "tu", "lanh", "may", "giat", "tivi", "tv", "dong", "ho",
+    "dieu", "hoa", "quat", "noi", "com", "bep", "loa", "anh", "chieu",
+    "xe", "dap", "tui", "xach", "balo", "quan", "vay", "dam", "khoac",
+    "so", "mi", "dep", "mu", "non", "kinh", "nuoc", "son", "kem",
+}
+
+_BRAND_CUE_WORDS = {
+    "hang", "hieu", "thuong", "cua", "thuoc", "nhan",
+    "giay", "ao", "thun", "nghe", "thoai", "phim", "loa", "chuot", "sneaker", "pham",
+}
+
+
+def _brand_phonetic_key(s: str) -> str:
+    """Khóa ngữ âm Anh-Việt tổng quát dùng chung cho cả 12 hãng trong kho."""
+    k = "".join(_strip_accents(s).lower().split())
+    k = re.sub(r"[^a-z0-9]", "", k)
+    k = k.replace("ph", "f").replace("sh", "s").replace("x", "s").replace("qu", "k")
+    k = k.replace("ee", "i").replace("oo", "o").replace("y", "i")
+    k = k.replace("ch", "k").replace("c", "k").replace("q", "k")
+    k = k.replace("gi", "di").replace("z", "d").replace("j", "d")
+    k = k.replace("b", "p").replace("u", "o")
+    return re.sub(r"(.)\1+", r"\1", k)
+
+
+def _score_brand_against_catalog(
+    raw_text: str,
+    canonical_brands: List[str],
+) -> List[Tuple[float, float, str]]:
+    """
+    Chấm điểm ứng viên tên hãng theo cả raw ratio và khóa ngữ âm neo của 12 hãng.
+    Trả về danh sách sắp giảm dần: [(combined_score, raw_score, canonical_brand), ...].
+    """
+    joined = "".join(_strip_accents(raw_text).lower().split())
+    joined = re.sub(r"[^a-z0-9]", "", joined)
+    if not joined:
+        return []
+    pk = _brand_phonetic_key(raw_text)
+    scored: List[Tuple[float, float, str]] = []
+    for b in canonical_brands:
+        b_low = b.lower()
+        raw_s = float(fuzz.ratio(joined, b_low))
+        best_s = raw_s
+        anchors = _BRAND_PHONETIC_ANCHORS.get(b, (b_low,))
+        for anc in anchors:
+            best_s = max(best_s, float(fuzz.ratio(joined, anc)), float(fuzz.ratio(pk, _brand_phonetic_key(anc))))
+        scored.append((best_s, raw_s, b))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    return scored
+
+
 def _suggest_brands(
     conn: sqlite3.Connection,
     brand_query: Optional[str],
@@ -175,7 +265,6 @@ def _suggest_brands(
     canonical_brands = [r["brand"] for r in rows]
     if not canonical_brands:
         return []
-    canonical_lower = [b.lower() for b in canonical_brands]
 
     probe_terms: List[str] = []
     if brand_query and brand_query.strip():
@@ -189,11 +278,17 @@ def _suggest_brands(
 
     best_scores: Dict[str, float] = {}
     for term in probe_terms:
-        matches = process.extract(term, canonical_lower, scorer=fuzz.ratio, limit=top_k)
-        for _cand_low, score, idx in matches:
-            if score >= 55.0:
-                cand_brand = canonical_brands[idx]
-                best_scores[cand_brand] = max(best_scores.get(cand_brand, 0.0), float(score))
+        if term in _OUT_OF_CATALOG_BRANDS or term in _OOC_PRODUCT_TOKENS:
+            continue
+        if term in _PRODUCT_LINE_TO_BRAND:
+            mapped = _PRODUCT_LINE_TO_BRAND[term]
+            if mapped in canonical_brands:
+                best_scores[mapped] = max(best_scores.get(mapped, 0.0), 95.0)
+            continue
+        ranked_term = _score_brand_against_catalog(term, canonical_brands)
+        for comb_s, raw_s, cand_brand in ranked_term[:top_k]:
+            if raw_s >= 55.0 or comb_s >= 74.0:
+                best_scores[cand_brand] = max(best_scores.get(cand_brand, 0.0), comb_s)
 
     ranked = sorted(best_scores.items(), key=lambda x: x[1], reverse=True)
     return [b for b, _ in ranked[:top_k]]
@@ -290,10 +385,11 @@ def resolve_phonetic_entities_in_text(text: str) -> Tuple[str, List[Tuple[str, s
 
 def resolve_phonetic_brand_in_text(text: str, *, min_score: float = 55.0, min_margin: float = 15.0) -> Tuple[str, Optional[Tuple[str, str]]]:
     """
-    Tầng chuẩn hóa tên hãng gần âm trước LLM (chỉ xử lý cụm đa âm tiết 2–4 từ như
-    'lỗi di tích' -> 'Logitech', 'u ni cờ lô' -> 'Uniqlo', 'a đi đát' -> 'Adidas').
-    Khóa an toàn 2 lớp (score >= 55 và khoảng cách top1 - top2 >= 15) để không bao giờ
-    ép nhầm sản phẩm ngoài kho (laptop Dell, tủ lạnh, đồng hồ Casio...).
+    Tầng chuẩn hóa tên hãng gần âm trước LLM cho đủ 12 hãng trong kho:
+    - Cụm đa âm tiết 2–4 từ (vd: 'lỗi di tích' -> 'Logitech', 'u ni cờ lô' -> 'Uniqlo', 'áp pồ' -> 'Apple')
+    - Từ đơn có ngữ cảnh hãng/sản phẩm đứng trước (vd: 'thuộc hạng sunni' -> 'thuộc hãng Sony',
+      'của hàng iphone' -> 'của hãng Apple', 'tai nghe sunny' -> 'tai nghe Sony').
+    Khóa an toàn đa lớp + danh sách hãng ngoài kho để KHÔNG BAO GIỜ ép nhầm Dell, Casio, LG, Oppo, Converse...
     Trả về (normalized_text, (original_span, canonical_brand) | None).
     """
     if not text or not text.strip():
@@ -308,38 +404,100 @@ def resolve_phonetic_brand_in_text(text: str, *, min_score: float = 55.0, min_ma
 
     if not canonical_brands:
         return text, None
+
+    brand_alt = "|".join(re.escape(b) for b in sorted(canonical_brands, key=len, reverse=True))
+    hang_fix_pat = re.compile(rf"(?i)\b(thuộc|của|sản\s+phẩm|các)\s+(hạng|hàng|hăng)\s+({brand_alt})\b")
+
+    # 0. Nếu người dùng nói "hãng/hạng/hàng + dòng sản phẩm" (vd: 'hàng iphone', 'hạng galaxy') -> quy về hãng mẹ
+    line_alt = "|".join(re.escape(k) for k in sorted(_PRODUCT_LINE_TO_BRAND.keys(), key=len, reverse=True))
+    m_line = re.search(rf"(?i)\b(hãng|hạng|hàng|hăng|thương\s+hiệu)\s+({line_alt})\b", text)
+    if m_line:
+        parent_brand = _PRODUCT_LINE_TO_BRAND[m_line.group(2).lower()]
+        if parent_brand in canonical_brands:
+            raw_span = m_line.group(0)
+            prefix = "thương hiệu" if "thương" in m_line.group(1).lower() else "hãng"
+            updated = text[: m_line.start()] + f"{prefix} {parent_brand}" + text[m_line.end() :]
+            return updated, (raw_span, f"{prefix} {parent_brand}")
+
     b_low = [b.lower() for b in canonical_brands]
     low_t = text.lower()
-    # Nếu câu đã chứa đúng tên hãng chuẩn trong kho thì không đụng vào
+    # Nếu câu đã chứa tên hãng ngoài kho rõ ràng (Dell, Casio, LG, Oppo, Converse...) -> tuyệt đối không ép sang hãng trong kho
+    norm_words = {_strip_accents(w.lower()) for w in re.findall(r"[0-9A-Za-zÀ-ỹ]+", text)}
+    if norm_words & _OUT_OF_CATALOG_BRANDS:
+        return text, None
+    # Nếu câu đã chứa đúng tên hãng chuẩn trong kho, chỉ sửa nhẹ 'thuộc hạng/của hàng <Brand>' -> 'hãng <Brand>'
     if any(re.search(rf"(?<!\w){re.escape(b)}(?!\w)", low_t) for b in b_low):
+        m_hf = hang_fix_pat.search(text)
+        if m_hf:
+            raw_hf = m_hf.group(0)
+            updated = hang_fix_pat.sub(r"\1 hãng \3", text)
+            return updated, (raw_hf, f"{m_hf.group(1)} hãng {m_hf.group(3)}")
         return text, None
 
     tokens = [(m.group(0), m.start(), m.end()) for m in re.finditer(r"[0-9A-Za-zÀ-ỹ]+", text)]
     # Trong cụm đa âm tiết, giữ lại 'co' ở giữa để bắt 'u ni cờ lô', chỉ chặn từ đầu/cuối là từ chung
     hard_stop = _GENERIC_SEARCH_TOKENS - {"co"}
+    blocked_tokens = _OUT_OF_CATALOG_BRANDS | _OOC_PRODUCT_TOKENS
     best = None  # (score, start, end, raw_span, canonical_brand)
+
+    # 1. Quét cụm đa âm tiết (4, 3, 2 từ) với khóa ngữ âm neo 12 hãng
     for n in (4, 3, 2):
         for i in range(len(tokens) - n + 1):
             slice_t = tokens[i : i + n]
             norms = [_strip_accents(w.lower()) for w, _, _ in slice_t]
             if norms[0] in _GENERIC_SEARCH_TOKENS or norms[-1] in _GENERIC_SEARCH_TOKENS:
                 continue
-            if any(w.isdigit() or w in hard_stop for w in norms):
+            if any(w.isdigit() or w in hard_stop or w in blocked_tokens for w in norms):
                 continue
             joined = "".join(norms)
-            if len(joined) < 4:
+            if len(joined) < 4 or joined in _OUT_OF_CATALOG_BRANDS:
                 continue
-            top2 = process.extract(joined, b_low, scorer=fuzz.ratio, limit=2)
-            s1, idx1 = float(top2[0][1]), int(top2[0][2])
-            s2 = float(top2[1][1]) if len(top2) > 1 else 0.0
-            if s1 >= min_score and (s1 - s2) >= min_margin:
+            ranked = _score_brand_against_catalog(" ".join(w for w, _, _ in slice_t), canonical_brands)
+            if len(ranked) < 2:
+                continue
+            s1, raw1, b1 = ranked[0]
+            s2, raw2, _ = ranked[1]
+            has_cue = i > 0 and _strip_accents(tokens[i - 1][0].lower()) in _BRAND_CUE_WORDS
+            passed_phonetic = (
+                (s1 >= 75.0 and (s1 - s2) >= 12.0)
+                if has_cue
+                else (s1 >= 84.0 and (s1 - s2) >= 15.0)
+            )
+            passed_raw = raw1 >= min_score and (raw1 - raw2) >= min_margin
+            if passed_phonetic or passed_raw:
                 if best is None or s1 > best[0]:
-                    best = (s1, slice_t[0][1], slice_t[-1][2], text[slice_t[0][1] : slice_t[-1][2]], canonical_brands[idx1])
+                    best = (s1, slice_t[0][1], slice_t[-1][2], text[slice_t[0][1] : slice_t[-1][2]], b1)
+
+    # 2. Nếu chưa khớp cụm đa từ, kiểm tra từ đơn (n = 1) đứng ngay sau từ gợi ý thương hiệu/sản phẩm
+    if best is None:
+        for i in range(1, len(tokens)):
+            prev_norm = _strip_accents(tokens[i - 1][0].lower())
+            if prev_norm not in _BRAND_CUE_WORDS:
+                continue
+            raw_tok, st, en = tokens[i]
+            tok_norm = _strip_accents(raw_tok.lower())
+            if (
+                len(tok_norm) < 3
+                or tok_norm.isdigit()
+                or tok_norm in _GENERIC_SEARCH_TOKENS
+                or tok_norm in blocked_tokens
+            ):
+                continue
+            ranked = _score_brand_against_catalog(raw_tok, canonical_brands)
+            if len(ranked) < 2:
+                continue
+            s1, _, b1 = ranked[0]
+            s2, _, _ = ranked[1]
+            if (s1 >= 78.0 and (s1 - s2) >= 12.0) or (s1 >= 82.0 and (s1 - s2) >= 10.0):
+                if best is None or s1 > best[0]:
+                    best = (s1, st, en, raw_tok, b1)
 
     if best is None:
         return text, None
     _, start, end, raw_span, canonical_brand = best
     updated = text[:start] + canonical_brand + text[end:]
+    # Chuẩn hóa luôn 'thuộc hạng/của hàng <Brand>' -> 'thuộc hãng/của hãng <Brand>' để LLM bắt brand chắc chắn
+    updated = hang_fix_pat.sub(r"\1 hãng \3", updated)
     return updated, (raw_span, canonical_brand)
 
 
@@ -449,25 +607,49 @@ def search_products(args: SearchProductsArgs) -> SearchProductsResponse:
         params: List[Any] = []
         cat_matched = False
 
-        if args.brand and args.brand.strip():
+        effective_brand = args.brand.strip() if args.brand and args.brand.strip() else ""
+        if effective_brand:
+            eb_key = "".join(_strip_accents(effective_brand).lower().split())
+            if eb_key in _PRODUCT_LINE_TO_BRAND:
+                effective_brand = _PRODUCT_LINE_TO_BRAND[eb_key]
             where_clauses.append("LOWER(p.brand) = LOWER(?)")
-            params.append(args.brand.strip())
+            params.append(effective_brand)
 
-        # Nếu keyword có lặp lại chính tên brand đã lọc cứng ở trên, hoặc chỉ gồm từ chung ("sản phẩm", "hãng")
-        # hay chuỗi lỗi âm của chính brand đó ("lỗ di tích" với brand="Logitech"), lọc sạch khỏi FTS5
-        # để tránh trả về 0 sản phẩm khi người dùng nói "tìm sản phẩm của hãng Logitech".
+        # Nếu keyword có lặp lại chính tên brand đã lọc cứng ở trên, hoặc chỉ gồm từ chung ("sản phẩm", "thuộc hạng")
+        # hay chuỗi lỗi âm của chính brand đó ("lỗ di tích" với brand="Logitech", "sunny" với brand="Sony"),
+        # lọc sạch khỏi FTS5 để tránh trả về 0 sản phẩm sau SELF_CORRECTION.
         effective_keyword = args.keyword or ""
-        if effective_keyword and args.brand and args.brand.strip():
-            brand_norm = _strip_accents(args.brand.strip().lower())
-            brand_fillers = {"san", "pham", "hang", "cua", "thuong", "hieu", "cac", "nhung", "tim", "kiem", "xem", "cho", "minh", "to"}
-            rem_tokens = [
-                tok for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", effective_keyword)
-                if _strip_accents(tok.lower()) != brand_norm and _strip_accents(tok.lower()) not in brand_fillers
-            ]
-            # Nếu phần còn lại chính là cách đọc gần âm của brand đang lọc (vd: 'lỗ di tích' ~ 'logitech'), bỏ khỏi FTS5
+        if effective_keyword and effective_brand:
+            brand_norm = _strip_accents(effective_brand.lower())
+            brand_anchors = _BRAND_PHONETIC_ANCHORS.get(effective_brand, (brand_norm,))
+            brand_anchor_pks = [_brand_phonetic_key(a) for a in brand_anchors]
+            brand_fillers = {
+                "san", "pham", "hang", "cua", "thuong", "hieu", "thuoc", "nhan",
+                "cac", "nhung", "tim", "kiem", "xem", "cho", "minh", "to", "toi",
+                "ter", "loai", "do", "ben", "nha", "tu", "nay", "kia", "moi", "tat", "ca",
+                "nhe", "voi", "giup", "ho",
+            }
+            rem_tokens = []
+            for tok in re.findall(r"[0-9A-Za-zÀ-ỹ]+", effective_keyword):
+                t_norm = _strip_accents(tok.lower())
+                if t_norm == brand_norm or t_norm in brand_fillers:
+                    continue
+                # Loại cả từ đơn đọc lệch âm của chính brand đang lọc (vd: 'sunny'/'sunni' khi brand='Sony')
+                t_pk = _brand_phonetic_key(tok)
+                if len(t_norm) >= 3 and any(
+                    max(float(fuzz.ratio(t_norm, a)), float(fuzz.ratio(t_pk, apk))) >= 75.0
+                    for a, apk in zip(brand_anchors, brand_anchor_pks)
+                ):
+                    continue
+                rem_tokens.append(tok)
+            # Nếu cụm còn lại chính là cách đọc đa âm tiết của brand đang lọc (vd: 'lỗ di tích' ~ 'Logitech'), bỏ khỏi FTS5
             if rem_tokens:
                 joined_rem = "".join(_strip_accents(t.lower()) for t in rem_tokens)
-                if fuzz.ratio(joined_rem, brand_norm) >= 55.0:
+                joined_pk = _brand_phonetic_key(" ".join(rem_tokens))
+                if fuzz.ratio(joined_rem, brand_norm) >= 55.0 or any(
+                    max(float(fuzz.ratio(joined_rem, a)), float(fuzz.ratio(joined_pk, apk))) >= 74.0
+                    for a, apk in zip(brand_anchors, brand_anchor_pks)
+                ):
                     rem_tokens = []
             effective_keyword = " ".join(rem_tokens)
 
