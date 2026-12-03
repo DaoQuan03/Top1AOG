@@ -18,6 +18,64 @@ from shared.schemas import (
 )
 
 
+def _resolve_active_checkout_slots(llm_text: str, history: list[dict]) -> dict | None:
+    """
+    Chỉ khi người dùng đã nói rõ CẢ phương thức thanh toán lẫn địa chỉ giao hàng
+    trong hội thoại thanh toán hiện tại nhưng LLM vẫn hỏi lặp lại, hợp nhất đúng
+    tham số để gọi prepare_checkout (vẫn luôn đi qua Validator + Guardrail PIN).
+    """
+    utterances = [llm_text]
+    for msg in reversed(history):
+        role = msg.get("role")
+        content = (msg.get("content") or "").strip()
+        if role == "assistant":
+            low_a = content.lower()
+            if any(stop in low_a for stop in ("xác nhận bằng pin", "đã chuẩn bị", "đã hủy", "đã thêm", "tìm thấy")):
+                break
+        elif role == "user" and content:
+            utterances.append(content)
+            if len(utterances) >= 4:
+                break
+
+    # Xác nhận đây thực sự là ngữ cảnh thanh toán/giao hàng (tránh kích hoạt ngoài ý muốn)
+    joined_low = " ".join(utterances).lower()
+    if not any(k in joined_low for k in ("thanh toán", "chốt đơn", "đặt hàng", "giao hàng", "giao về", "nhà riêng", "công ty")):
+        return None
+
+    payment_method = None
+    address_label = None
+    shipping_method = None
+    for utt in utterances:  # ưu tiên phát ngôn mới nhất của người dùng
+        low = utt.lower()
+        if payment_method is None:
+            if "shopeepay" in low:
+                payment_method = "ShopeePay"
+            elif re.search(r"\bcod\b|tiền\s*mặt", low):
+                payment_method = "COD"
+            elif re.search(r"\bcard\b|\bthẻ\b", low):
+                payment_method = "Card"
+        if address_label is None:
+            if re.search(r"công\s*ty|văn\s*phòng", low):
+                address_label = "Công ty"
+            elif re.search(r"nhà\s*riêng|về\s*nhà|tại\s*nhà", low):
+                address_label = "Nhà riêng"
+        if shipping_method is None:
+            if re.search(r"hỏa\s*tốc", low):
+                shipping_method = "Hỏa tốc"
+            elif re.search(r"tiết\s*kiệm", low):
+                shipping_method = "Tiết kiệm"
+            elif re.search(r"giao\s*nhanh|\bnhanh\b", low):
+                shipping_method = "Nhanh"
+
+    if payment_method and address_label:
+        return {
+            "payment_method": payment_method,
+            "address_label": address_label,
+            "shipping_method": shipping_method or "Nhanh",
+        }
+    return None
+
+
 def result_reply(name, result):
     if hasattr(result, "message"):
         return result.message
@@ -174,10 +232,22 @@ class Harness:
                         m_cnt = re.search(r"(giỏ hàng(?:\s+hiện)?(?:\s+đang)?\s+có\s+)(\d+)(\s+sản phẩm)", call, flags=re.IGNORECASE)
                         if m_cnt and int(m_cnt.group(2)) != total_qty:
                             call = call[: m_cnt.start(2)] + str(total_qty) + call[m_cnt.end(2) :]
-                    if call.endswith("?") or state.pending_action:
-                        return await clarify(call)
-                    state.clarify_count = 0
-                    return await finish(call)
+                        if call.endswith("?") and any(
+                            k in reply_low for k in ("địa chỉ", "thanh toán", "giao hàng", "cod", "shopeepay", "card")
+                        ):
+                            resolved_chk = _resolve_active_checkout_slots(llm_text, state.history)
+                            if resolved_chk is not None:
+                                call = ToolCallPayload(name="prepare_checkout", arguments=resolved_chk)
+                                await log(
+                                    "SELF_CORRECTION",
+                                    f"checkout_slots_resolved: {resolved_chk['payment_method']}, {resolved_chk['address_label']}",
+                                    "warning",
+                                )
+                    if isinstance(call, str):
+                        if call.endswith("?") or state.pending_action:
+                            return await clarify(call)
+                        state.clarify_count = 0
+                        return await finish(call)
                 # Đọc giỏ mới nhất vì người dùng cũng có thể sửa giỏ trực tiếp trên UI.
                 if call.name in ("apply_vouchers", "prepare_checkout") or (
                     call.name == "manage_cart" and call.arguments.get("action") in ("update", "remove")
