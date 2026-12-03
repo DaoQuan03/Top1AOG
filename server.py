@@ -886,6 +886,13 @@ def api_agent_voice(
         }
         with trace_file.open("a", encoding="utf-8") as fp:
             fp.write(json.dumps(trace_entry, ensure_ascii=False) + "\n")
+        print(
+            f"[VOICE] sid={resolved_session_id} src={asr_info.get('source')} "
+            f"raw={asr_info.get('raw_text')!r} norm={asr_info.get('normalized_text')!r} "
+            f"st={derived_status} pin={turn['require_pin']} prods={len(prods)} "
+            f"ms={total_latency_ms} reply={(turn['reply_text'] or '')[:80]!r}",
+            flush=True,
+        )
     except Exception:
         pass
 

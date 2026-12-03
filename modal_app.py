@@ -162,7 +162,7 @@ class VoiceShoppingService:
         )
         _wait_for_ollama(30)
 
-        # 2. Warm-up Qwen 3B vào VRAM T4 sẵn sàng (keep_alive=15m > scaledown_window=10m)
+        # 2. Warm-up Qwen 3B vào VRAM T4 (num_predict=1 để chỉ nạp trọng số, không sinh dài gây timeout 60s)
         req = urllib.request.Request(
             "http://127.0.0.1:11434/api/generate",
             data=json.dumps(
@@ -171,14 +171,17 @@ class VoiceShoppingService:
                     "prompt": "hi",
                     "stream": False,
                     "keep_alive": "15m",
+                    "options": {"num_predict": 1},
                 }
             ).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=60):
+            t_w = time.perf_counter()
+            with urllib.request.urlopen(req, timeout=90):
                 pass
+            print(f"[OK] Ollama Qwen 3B warm-up done in {time.perf_counter() - t_w:.1f}s.", flush=True)
         except Exception as exc:
             print(f"[WARN] Ollama warm-up failed: {exc}", flush=True)
 

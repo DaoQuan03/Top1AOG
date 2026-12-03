@@ -48,6 +48,8 @@ class Guardrail:
                 decision = Decision.CLARIFY
                 question = response_text("invalid_variant" if invalid else "missing_variants",
                                          fields=missing, options=product.variants)
+                if "switch" in missing or (invalid and "switch" in product.variants):
+                    question = f"{question} (Với switch, bạn chỉ cần nói đỏ, nâu hoặc xanh nhé!)"
         elif call.name == "prepare_checkout":
             if not args.get("address_label") and not state.default_address:
                 decision, question = Decision.CLARIFY, response_text("missing_address")

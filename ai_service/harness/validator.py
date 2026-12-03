@@ -1,7 +1,57 @@
 """Tách lỗi schema (model có thể sửa) và thông tin thiếu (người dùng phải chọn)."""
+import re
+import unicodedata
+
 from shared.schemas import TOOL_ARGS_SCHEMA_MAP, ToolCallPayload
 
 _VARIANT_KEYS = ("color", "size", "storage", "switch")
+
+
+def _norm_vi(s: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", str(s).strip().lower())
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).replace("đ", "d")
+
+
+def _canonicalize_variant_value(key: str, raw_val: str, available: list[str]) -> str:
+    """Ánh xạ linh hoạt tiếng Việt / chữ thường về đúng nhãn chuẩn trong product.variants."""
+    val = str(raw_val).strip()
+    if not val or not available:
+        return val
+    if val in available:
+        return val
+    vn = _norm_vi(val)
+    norm_map = {_norm_vi(opt): opt for opt in available}
+    if vn in norm_map:
+        return norm_map[vn]
+    if key == "switch":
+        if any(tok in vn for tok in ("do", "red")):
+            for opt in available:
+                if "red" in opt.lower():
+                    return opt
+        if any(tok in vn for tok in ("nau", "brown")):
+            for opt in available:
+                if "brown" in opt.lower():
+                    return opt
+        if any(tok in vn for tok in ("xanh", "blue", "blu")):
+            for opt in available:
+                if "blue" in opt.lower():
+                    return opt
+    if key == "storage":
+        digits = re.sub(r"[^0-9]", "", vn)
+        if digits in ("100", "128"):
+            digits = "128"
+        for opt in available:
+            if digits and re.sub(r"[^0-9]", "", opt) == digits:
+                return opt
+    if key == "color" and vn == "xanh":
+        xanh_opts = [opt for opt in available if "xanh" in _norm_vi(opt)]
+        if len(xanh_opts) == 1:
+            return xanh_opts[0]
+    if key == "size":
+        clean_sz = re.sub(r"^(?:size|sai|co)\s*", "", vn).strip()
+        if clean_sz in norm_map:
+            return norm_map[clean_sz]
+    return val
 
 
 async def validate_tool(call, state, store):
@@ -52,6 +102,13 @@ async def validate_tool(call, state, store):
             product = result.product
         else:
             product = viewed
+    if call.name == "manage_cart" and arguments["action"] in ("add", "update") and product and product.variants:
+        cur_vars = dict(arguments.get("variants") or {})
+        for vk, vv in list(cur_vars.items()):
+            if vk in product.variants and vv:
+                cur_vars[vk] = _canonicalize_variant_value(vk, vv, product.variants[vk])
+        if cur_vars:
+            arguments["variants"] = cur_vars
     if call.name == "manage_cart" and arguments["action"] in ("update", "remove"):
         item = next((p for p in state.cart.items if p.product_id == product_id), None)
         if not item:

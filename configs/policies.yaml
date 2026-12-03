@@ -1,5 +1,5 @@
 max_steps: 3
-max_clarifications: 3
+max_clarifications: 5
 asr:
   high_avg_logprob: -0.35
   medium_avg_logprob: -0.45

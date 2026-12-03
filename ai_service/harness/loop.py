@@ -2,6 +2,7 @@
 import json
 import re
 import time
+import unicodedata
 from datetime import datetime, timezone
 
 import httpx
@@ -16,6 +17,92 @@ from shared.schemas import (
     AgentTurnResponse, GuardrailDecisionType as Decision, HarnessStepLog,
     PendingAction, ToolCallPayload, WSEvent, WSEventType,
 )
+
+
+def _norm_vi_text(s: str) -> str:
+    nfkd = unicodedata.normalize("NFKD", str(s).lower())
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).replace("đ", "d")
+
+
+def _extract_variants_for_product(utterance: str, product_variants: dict) -> dict:
+    """
+    Trích xuất chuẩn xác phân loại từ phát ngôn tiếng Việt của người dùng theo đúng schema biến thể của sản phẩm:
+    - switch: hỗ trợ nói thẳng tiếng Việt 'đỏ' -> 'Red Switch', 'nâu' -> 'Brown Switch', 'xanh' -> 'Blue Switch'
+      (không cần phải phát âm từ tiếng Anh 'Red/Blue/Brown Switch').
+    - color, size, storage: khớp không dấu / đồng nghĩa phổ biến (vd: '100 gb'/'128' -> '128GB', 'xanh' -> 'Xanh Navy').
+    """
+    if not utterance or not product_variants:
+        return {}
+    t_norm = _norm_vi_text(utterance)
+    found: dict = {}
+
+    # 1. Color (khớp tên dài trước, vd 'xanh navy', 'xanh titan' trước 'xanh')
+    if "color" in product_variants:
+        colors = list(product_variants["color"])
+        for opt in sorted(colors, key=len, reverse=True):
+            opt_n = _norm_vi_text(opt)
+            if re.search(rf"(?<!\w){re.escape(opt_n)}(?!\w)", t_norm):
+                found["color"] = opt
+                break
+        if "color" not in found and re.search(r"(?<!\w)xanh(?!\w)", t_norm):
+            xanh_opts = [opt for opt in colors if "xanh" in _norm_vi_text(opt)]
+            if len(xanh_opts) == 1:
+                found["color"] = xanh_opts[0]
+
+    # 2. Switch (chỉ dùng cho bàn phím: hỗ trợ nói gọn tiếng Việt đỏ / nâu / xanh không cần nói 'switch')
+    if "switch" in product_variants:
+        switches = list(product_variants["switch"])
+        for opt in switches:
+            opt_n = _norm_vi_text(opt)
+            if re.search(rf"(?<!\w){re.escape(opt_n)}(?!\w)", t_norm):
+                found["switch"] = opt
+                break
+        if "switch" not in found:
+            if re.search(r"(?<!\w)(?:do|red)(?!\w)", t_norm):
+                for opt in switches:
+                    if "red" in opt.lower():
+                        found["switch"] = opt
+                        break
+            elif re.search(r"(?<!\w)(?:nau|brown)(?!\w)", t_norm):
+                for opt in switches:
+                    if "brown" in opt.lower():
+                        found["switch"] = opt
+                        break
+            elif re.search(r"(?<!\w)(?:xanh|blue|blu)(?!\w)", t_norm):
+                for opt in switches:
+                    if "blue" in opt.lower():
+                        found["switch"] = opt
+                        break
+
+    # 3. Size (giày 39..43 hoặc áo M/L/XL)
+    if "size" in product_variants:
+        sizes = list(product_variants["size"])
+        for opt in sorted(sizes, key=len, reverse=True):
+            opt_n = _norm_vi_text(opt)
+            if opt_n.isdigit():
+                if re.search(rf"(?<!\w){re.escape(opt_n)}(?!\w)", t_norm):
+                    found["size"] = opt
+                    break
+            else:
+                if re.search(rf"(?<!\w)(?:size|sai|co)?\s*{re.escape(opt_n)}(?!\w)", t_norm):
+                    found["size"] = opt
+                    break
+
+    # 4. Storage (128GB, 256GB, 512GB — hỗ trợ cả '100 gb' / '128' do ASR)
+    if "storage" in product_variants:
+        storages = list(product_variants["storage"])
+        for opt in storages:
+            digits = re.sub(r"[^0-9]", "", opt)
+            if digits and re.search(rf"(?<!\w){re.escape(digits)}\s*(?:gb|g|ghi)?(?!\w)", t_norm):
+                found["storage"] = opt
+                break
+        if "storage" not in found and re.search(r"(?<!\w)(?:100|mot tram)\s*(?:gb|g|ghi)(?!\w)", t_norm):
+            for opt in storages:
+                if "128" in opt:
+                    found["storage"] = opt
+                    break
+
+    return found
 
 
 def _resolve_active_checkout_slots(llm_text: str, history: list[dict]) -> dict | None:
@@ -243,6 +330,19 @@ class Harness:
                                     f"checkout_slots_resolved: {resolved_chk['payment_method']}, {resolved_chk['address_label']}",
                                     "warning",
                                 )
+                    if isinstance(call, str) and state.pending_action is not None:
+                        pcall = state.pending_action.tool_call
+                        if pcall.name == "manage_cart" and pcall.arguments.get("action") in ("add", "update"):
+                            pid = pcall.arguments.get("product_id")
+                            prod_brief = next((p for p in state.last_viewed_products if p.product_id == pid), None)
+                            if prod_brief is not None and prod_brief.variants:
+                                new_vars = _extract_variants_for_product(llm_text, prod_brief.variants)
+                                if new_vars:
+                                    merged_vars = {**(pcall.arguments.get("variants") or {}), **new_vars}
+                                    new_args = {**pcall.arguments, "variants": merged_vars}
+                                    state.clarify_count = 0
+                                    call = ToolCallPayload(name="manage_cart", arguments=new_args)
+                                    await log("SELF_CORRECTION", f"merged_pending_variants: {merged_vars}", "warning")
                     if isinstance(call, str):
                         if call.endswith("?") or state.pending_action:
                             return await clarify(call)
@@ -255,6 +355,28 @@ class Harness:
                     cart_result = await self.store.call("manage_cart", {"action": "view"}, session_id)
                     state.cart = cart_result.cart
                 call, product = await validate_tool(call, state, self.store)
+                # Nếu manage_cart(add/update) còn thiếu biến thể nhưng người dùng đã nói (vd: 'đỏ'/'xanh'/'nâu' cho switch)
+                # hoặc đã chọn một phần ở pending_action trước đó -> hợp nhất tự động và reset clarify_count khi có tiến triển.
+                if call.name == "manage_cart" and call.arguments.get("action") in ("add", "update") and product and product.variants:
+                    cur_v = dict(call.arguments.get("variants") or {})
+                    prev_v = {}
+                    if (
+                        state.pending_action is not None
+                        and state.pending_action.tool_call.name == "manage_cart"
+                        and state.pending_action.tool_call.arguments.get("product_id") == call.arguments.get("product_id")
+                    ):
+                        prev_v = dict(state.pending_action.tool_call.arguments.get("variants") or {})
+                    spoken_v = _extract_variants_for_product(llm_text, product.variants)
+                    merged_v = {**prev_v, **spoken_v, **cur_v}
+                    # Nếu Qwen bỏ trống 1 field mà người dùng vừa nói trong llm_text (vd: 'đỏ' -> 'Red Switch'), điền bổ sung
+                    for k_sv, v_sv in spoken_v.items():
+                        if not merged_v.get(k_sv) or merged_v.get(k_sv) not in product.variants.get(k_sv, []):
+                            merged_v[k_sv] = v_sv
+                    if merged_v != cur_v:
+                        call = ToolCallPayload(name=call.name, arguments={**call.arguments, "variants": merged_v})
+                        call, product = await validate_tool(call, state, self.store)
+                        if len(merged_v) > len(prev_v):
+                            state.clarify_count = 0
                 await log("VALIDATOR", "valid")
                 guard = self.guardrail.check(call, state, product)
                 await log("GUARDRAIL", guard.decision.value)
